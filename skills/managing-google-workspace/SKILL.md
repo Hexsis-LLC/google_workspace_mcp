@@ -88,6 +88,11 @@ For server options, transport, auth modes, tool filtering, and deployment: [refe
 | List labels | `list_gmail_labels` |
 | Manage filters | `manage_gmail_filter` |
 | List filters | `list_gmail_filters` |
+| Headers-only: list threads by label and date | `list_gmail_thread_headers` |
+| Headers-only: headers of one thread | `get_gmail_thread_headers` |
+| Headers-only: threads awaiting your reply | `list_threads_awaiting_reply` |
+
+The three headers-only tools exist only when the server runs with `--permissions gmail:metadata`, and then they are the only Gmail tools: no search queries, bodies, attachments, sending or label changes.
 
 For parameters: [references/gmail.md](references/gmail.md)
 

@@ -426,3 +426,62 @@ def test_stateless_http_flag_reaches_server_run(
     assert exc.value.code == 0
     assert seen.get("transport") == "streamable-http"
     assert seen.get("stateless_http") is expected
+
+
+def _startup_display():
+    from core.startup_ui import StartupDisplay
+
+    lines: list[str] = []
+    return StartupDisplay(lines.append, color=False, width=100), lines
+
+
+def test_permission_level_modules_load_the_headers_only_gmail_tools():
+    assert main.PERMISSION_LEVEL_MODULES == {
+        ("gmail", "metadata"): "gmail.gmail_metadata_tools"
+    }
+
+
+def test_startup_reports_a_stored_token_broader_than_gmail_metadata(monkeypatch):
+    from auth.permissions import set_permissions
+
+    scope = "https://www.googleapis.com/auth/gmail.readonly"
+    monkeypatch.setattr(
+        "auth.google_auth.find_overbroad_stored_tokens",
+        lambda: {"owner@example.com": [scope]},
+    )
+    monkeypatch.setattr(main, "STARTUP_NOTICES", [])
+    monkeypatch.setattr("auth.permissions._PERMISSIONS", None)
+    set_permissions({"gmail": "metadata"})
+    ui, lines = _startup_display()
+
+    main.report_overbroad_stored_tokens(ui)
+
+    assert any("Stored token for owner@example.com refused" in line for line in lines)
+    assert any(scope in line for line in lines)
+    assert len(main.STARTUP_NOTICES) == 1
+    assert "Re-authorise" in main.STARTUP_NOTICES[0]
+
+
+def test_startup_confirms_stored_tokens_are_headers_only(monkeypatch):
+    monkeypatch.setattr("auth.google_auth.find_overbroad_stored_tokens", lambda: {})
+    monkeypatch.setattr(main, "STARTUP_NOTICES", [])
+    monkeypatch.setattr("auth.permissions._PERMISSIONS", {"gmail": "metadata"})
+    ui, lines = _startup_display()
+
+    main.report_overbroad_stored_tokens(ui)
+
+    assert any("Stored tokens are headers-only for Gmail" in line for line in lines)
+    assert main.STARTUP_NOTICES == []
+
+
+def test_startup_token_check_is_skipped_at_other_gmail_levels(monkeypatch):
+    monkeypatch.setattr(
+        "auth.google_auth.find_overbroad_stored_tokens",
+        lambda: pytest.fail("checked outside gmail:metadata"),
+    )
+    monkeypatch.setattr("auth.permissions._PERMISSIONS", {"gmail": "readonly"})
+    ui, lines = _startup_display()
+
+    main.report_overbroad_stored_tokens(ui)
+
+    assert lines == []

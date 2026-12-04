@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Optional, Set
 from fastmcp import FastMCP
 
 from auth.oauth_config import is_oauth21_enabled
-from auth.permissions import is_permissions_mode, get_allowed_scopes_set
+from auth.permissions import get_permission_denied_scopes, is_permissions_mode
 from auth.scopes import is_read_only_mode, get_all_read_only_scopes
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,10 @@ _enabled_tools: Optional[Set[str]] = None
 
 # Tools explicitly blocked regardless of tier or permission selection
 _disabled_tools: Set[str] = set()
+
+# Tools removed by --permissions, mapped to the scopes their level withholds, so
+# a call to one is refused with the reason instead of as an unknown tool.
+_permission_blocked_tools: dict[str, list[str]] = {}
 
 _ALWAYS_LOAD_TOOLS_ENV = "WORKSPACE_MCP_ALWAYS_LOAD_TOOLS"
 ALWAYS_LOAD_META_KEY = "anthropic/alwaysLoad"
@@ -49,6 +53,11 @@ def set_disabled_tools(tool_names: Set[str]):
 def get_disabled_tools() -> Set[str]:
     """Get the set of explicitly blocked tools."""
     return _disabled_tools
+
+
+def get_permission_blocked_tools() -> dict[str, list[str]]:
+    """Map each tool removed by --permissions to the scopes it was denied."""
+    return _permission_blocked_tools
 
 
 def _normalize_tool_names(names: Iterable[str]) -> Set[str]:
@@ -168,6 +177,7 @@ def filter_server_tools(server) -> int:
     enabled_tools = get_enabled_tools()
     oauth21_enabled = is_oauth21_enabled()
     permissions_mode = is_permissions_mode()
+    _permission_blocked_tools.clear()
     disabled_tools = get_disabled_tools()
     if (
         enabled_tools is None
@@ -224,25 +234,21 @@ def filter_server_tools(server) -> int:
     # purpose (e.g. gmail.modify in the hierarchy covers gmail.send, but the
     # "organize" permission level intentionally excludes gmail.send).
     if permissions_mode:
-        perm_allowed = get_allowed_scopes_set() or set()
-
         for tool_name, tool_obj in tool_components.items():
-            if tool_name in tools_to_remove:
-                continue
-
             func_to_check = tool_obj
             if hasattr(tool_obj, "fn"):
                 func_to_check = tool_obj.fn
 
             required_scopes = getattr(func_to_check, "_required_google_scopes", [])
-            if required_scopes:
-                if not all(scope in perm_allowed for scope in required_scopes):
-                    logger.debug(
-                        "Permissions mode: Disabling tool '%s' (requires: %s)",
-                        tool_name,
-                        required_scopes,
-                    )
-                    tools_to_remove.add(tool_name)
+            denied_scopes = get_permission_denied_scopes(required_scopes)
+            if denied_scopes:
+                logger.debug(
+                    "Permissions mode: Disabling tool '%s' (requires: %s)",
+                    tool_name,
+                    required_scopes,
+                )
+                _permission_blocked_tools[tool_name] = denied_scopes
+                tools_to_remove.add(tool_name)
 
     # 5. Explicit per-tool block list (subtractive, so it wins over tier and
     # permission selection). Unmatched entries only warn: a name is legitimately

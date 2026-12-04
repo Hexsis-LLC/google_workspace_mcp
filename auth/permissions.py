@@ -8,18 +8,23 @@ permissive — requesting level N implicitly includes all scopes from levels < N
 Usage:
     --permissions gmail:organize drive:readonly
 
-Gmail levels: readonly, organize, drafts, send, full
+Gmail levels: metadata, readonly, organize, drafts, send, full
 Tasks levels: readonly, manage, full
 Other services: readonly, full (extensible by adding entries to SERVICE_PERMISSION_LEVELS)
 
 Joining levels with ``+`` (``gmail:readonly+send``) grants only the scopes each
 named level adds, without the levels in between.
+
+``gmail:metadata`` is a standalone level (see STANDALONE_LEVELS): it requests
+only the gmail.metadata scope, the levels above it do not inherit that scope, and
+it cannot be joined with ``+``.
 """
 
 import logging
 from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from auth.scopes import (
+    GMAIL_METADATA_SCOPE,
     GMAIL_READONLY_SCOPE,
     GMAIL_LABELS_SCOPE,
     GMAIL_MODIFY_SCOPE,
@@ -60,6 +65,7 @@ from auth.scopes import (
     SCRIPT_METRICS_SCOPE,
     SCRIPT_EXTERNAL_REQUEST_SCOPE,
     SCRIPT_SCRIPTAPP_SCOPE,
+    gmail_scopes_beyond_metadata,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +75,7 @@ logger = logging.getLogger(__name__)
 # Scopes are CUMULATIVE: level N includes all scopes from levels 0..N.
 SERVICE_PERMISSION_LEVELS: Dict[str, List[Tuple[str, List[str]]]] = {
     "gmail": [
+        ("metadata", [GMAIL_METADATA_SCOPE]),
         ("readonly", [GMAIL_READONLY_SCOPE]),
         ("organize", [GMAIL_LABELS_SCOPE, GMAIL_MODIFY_SCOPE]),
         ("drafts", [GMAIL_COMPOSE_SCOPE]),
@@ -150,6 +157,14 @@ SERVICE_PERMISSION_LEVELS: Dict[str, List[Tuple[str, List[str]]]] = {
     ],
 }
 
+# Levels that stand apart from the cumulative ladder: their scopes are requested
+# only when the level itself is named, never inherited by the levels above, and
+# they cannot be joined with ``+``. gmail.metadata restricts rather than adds, so
+# a token must hold it alone for Google to enforce "headers only".
+STANDALONE_LEVELS: Dict[str, FrozenSet[str]] = {
+    "gmail": frozenset({"metadata"}),
+}
+
 # Actions denied at specific permission levels.
 # Maps service -> level -> frozenset of denied action names.
 # Levels not listed here (or services without entries) deny nothing.
@@ -217,10 +232,12 @@ def get_scopes_for_permission(service: str, level: str) -> List[str]:
     if levels is None:
         raise ValueError(f"Unknown service: '{service}'")
 
+    standalone = STANDALONE_LEVELS.get(service, frozenset())
     cumulative: List[str] = []
     found = False
     for level_name, level_scopes in levels:
-        cumulative.extend(level_scopes)
+        if level_name == level or level_name not in standalone:
+            cumulative.extend(level_scopes)
         if level_name == level:
             found = True
             break
@@ -252,7 +269,18 @@ def get_scopes_for_union(service: str, levels: Iterable[str]) -> List[str]:
             f"Valid levels: {list(additive_scopes)}"
         )
 
+    standalone = sorted(requested & STANDALONE_LEVELS.get(service, frozenset()))
+    if standalone and len(requested) > 1:
+        raise ValueError(_standalone_union_error(service, standalone[0]))
+
     return sorted({scope for level in requested for scope in additive_scopes[level]})
+
+
+def _standalone_union_error(service: str, level: str) -> str:
+    return (
+        f"Level '{level}' for service '{service}' cannot be combined with other "
+        f"levels using '+': it is a standalone level that must be granted alone."
+    )
 
 
 def get_all_permission_scopes() -> List[str]:
@@ -279,6 +307,67 @@ def get_allowed_scopes_set() -> Optional[set[str]]:
     if _PERMISSIONS is None:
         return None
     return set(get_all_permission_scopes())
+
+
+def get_permission_denied_scopes(required_scopes: Iterable[str]) -> List[str]:
+    """Return the scopes in *required_scopes* the active permission levels withhold.
+
+    Empty outside permissions mode. No scope hierarchy is applied, matching the
+    tool filter: a level grants exactly the scopes it lists.
+    """
+    allowed = get_allowed_scopes_set()
+    if allowed is None:
+        return []
+    return sorted(set(required_scopes or []) - allowed)
+
+
+def permission_denied_message(tool_name: str, denied_scopes: Iterable[str]) -> str:
+    """Explain why *tool_name* is unavailable at the active permission levels."""
+    levels = " ".join(
+        f"{service}:{level}" for service, level in sorted((_PERMISSIONS or {}).items())
+    )
+    message = (
+        f"Tool '{tool_name}' is disabled by this server's permission levels "
+        f"({levels}): it needs {', '.join(sorted(denied_scopes))}, which the server "
+        f"does not request."
+    )
+    if is_gmail_metadata_only():
+        message += (
+            " Gmail runs at the headers-only 'metadata' level, so message bodies, "
+            "attachments, search queries, sending, drafts, labels and filters are "
+            "unavailable. Use list_gmail_thread_headers, get_gmail_thread_headers "
+            "or list_threads_awaiting_reply instead."
+        )
+    return message
+
+
+def is_gmail_metadata_only() -> bool:
+    """Check whether Gmail runs at the headers-only ``metadata`` level."""
+    return _PERMISSIONS is not None and _PERMISSIONS.get("gmail") == "metadata"
+
+
+def get_overbroad_token_scopes(token_scopes: Optional[Iterable[str]]) -> List[str]:
+    """Return a token's Gmail scopes that exceed the ``gmail:metadata`` level.
+
+    Empty unless Gmail runs at ``metadata``. Any other Gmail scope on the token
+    means Google would not enforce "headers only", so the token must not be used.
+    """
+    if not is_gmail_metadata_only():
+        return []
+    return gmail_scopes_beyond_metadata(token_scopes)
+
+
+def overbroad_token_message(
+    user_email: Optional[str], overbroad_scopes: Iterable[str]
+) -> str:
+    """Tell the user a stored token was refused and how to replace it."""
+    account = f" for {user_email}" if user_email else ""
+    return (
+        f"Refusing the stored Google token{account}: this server runs with "
+        f"--permissions gmail:metadata (headers only), but the token also carries "
+        f"{', '.join(sorted(overbroad_scopes))}. Re-authorise so a token limited "
+        f"to gmail.metadata is issued; the broader token will not be used."
+    )
 
 
 def get_valid_levels(service: str) -> List[str]:
@@ -326,5 +415,7 @@ def parse_permissions_arg(permissions_list: List[str]) -> Dict[str, str]:
                     f"Unknown level '{part}' for service '{service}'. "
                     f"Valid levels: {valid}"
                 )
+            if len(parts) > 1 and part in STANDALONE_LEVELS.get(service, ()):
+                raise ValueError(_standalone_union_error(service, part))
         result[service] = level
     return result

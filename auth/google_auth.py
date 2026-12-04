@@ -23,6 +23,7 @@ from googleapiclient.errors import HttpError
 from googleapiclient.schema import Schemas
 import httplib2
 import google_auth_httplib2
+from auth.permissions import get_overbroad_token_scopes, overbroad_token_message
 from auth.scopes import SCOPES, get_current_scopes, has_required_scopes  # noqa
 from auth.client_secrets import get_client_secrets_path, load_client_secrets_file
 from auth.oauth21_session_store import get_oauth21_session_store
@@ -160,7 +161,14 @@ Schemas.prettyPrintByName = Schemas.prettyPrintSchema = _no_schema_docs
 def build_google_service(
     service_name: str, version: str, credentials: google.auth.credentials.Credentials
 ) -> Resource:
-    """Build a discovery client on a pooled, timeout-bounded connection."""
+    """Build a discovery client on a pooled, timeout-bounded connection.
+
+    Every auth path builds its client here, so this is the last line of defence
+    for ``gmail:metadata``: a token with a broader Gmail scope is never used.
+    """
+    overbroad = get_overbroad_token_scopes(getattr(credentials, "scopes", None))
+    if overbroad:
+        raise GoogleAuthenticationError(overbroad_token_message(None, overbroad))
     return build(service_name, version, http=_build_authorized_http(credentials))
 
 
@@ -226,6 +234,18 @@ def _find_any_credentials(
 
     logger.info("[single-user] No valid credentials found via credential store")
     return None, None
+
+
+def _is_overbroad_token(
+    credentials: Optional[Credentials], user_email: Optional[str]
+) -> bool:
+    """Log and report a token ``gmail:metadata`` forbids using."""
+    if credentials is None:
+        return False
+    overbroad = get_overbroad_token_scopes(credentials.scopes)
+    if overbroad:
+        logger.warning(overbroad_token_message(user_email, overbroad))
+    return bool(overbroad)
 
 
 def _stored_user_email(store: CredentialStore, user_email: str) -> str:
@@ -884,6 +904,16 @@ async def handle_auth_callback(
                 quota_project_id=getattr(credentials, "quota_project_id", None),
             )
 
+        # Under gmail:metadata, Google must have issued a headers-only token.
+        overbroad = get_overbroad_token_scopes(credentials.scopes)
+        if overbroad:
+            raise GoogleAuthenticationError(
+                "Google granted Gmail access beyond gmail.metadata "
+                f"({', '.join(overbroad)}), so the token was discarded. This "
+                "server runs with --permissions gmail:metadata and only accepts a "
+                "headers-only token; restart the authorisation."
+            )
+
         # Get user info to determine user_id (using email here)
         user_info = await asyncio.to_thread(get_user_info, credentials)
         if not user_info or "email" not in user_info:
@@ -945,6 +975,8 @@ async def handle_auth_callback(
             if session_id:
                 try:
                     session_credentials = store.get_credentials(user_google_email)
+                    if _is_overbroad_token(session_credentials, user_google_email):
+                        session_credentials = None
                     if session_credentials and session_credentials.refresh_token:
                         fallback_refresh_token = session_credentials.refresh_token
                         logger.info(
@@ -960,6 +992,8 @@ async def handle_auth_callback(
                     existing_credentials = await asyncio.to_thread(
                         credential_store.get_credential, user_google_email
                     )
+                    if _is_overbroad_token(existing_credentials, user_google_email):
+                        existing_credentials = None
                     if existing_credentials and existing_credentials.refresh_token:
                         fallback_refresh_token = existing_credentials.refresh_token
                         logger.info(
@@ -1074,6 +1108,8 @@ def get_credentials(
             else:
                 # Try to get credentials by MCP session
                 credentials = store.get_credentials_by_mcp_session(session_id)
+                if _is_overbroad_token(credentials, session_user):
+                    return None
                 if credentials:
                     logger.info(
                         f"[get_credentials] Found OAuth 2.1 credentials for MCP session {session_id}"
@@ -1228,6 +1264,11 @@ def get_credentials(
     logger.debug(
         f"[get_credentials] Credentials found. Scopes: {credentials.scopes}, Valid: {credentials.valid}, Expired: {credentials.expired}"
     )
+
+    # Under gmail:metadata a broader token is refused outright, before it is
+    # refreshed or used; returning None sends the caller to re-authorisation.
+    if _is_overbroad_token(credentials, user_google_email):
+        return None
 
     # Attempt refresh before checking scopes — the scope check validates against
     # credentials.scopes which is set at authorization time and not updated by the
@@ -1400,6 +1441,39 @@ class GoogleAuthenticationError(Exception):
         self.auth_url = auth_url
 
 
+def _stored_token_refusal_message(user_google_email: str) -> Optional[str]:
+    """Return why the stored token for this user was refused, if it was."""
+    if is_stateless_mode():
+        return None
+    try:
+        store = get_credential_store()
+        credentials = store.get_credential(_stored_user_email(store, user_google_email))
+    except Exception as e:
+        logger.debug(f"Could not read stored credentials for refusal check: {e}")
+        return None
+    overbroad = get_overbroad_token_scopes(credentials.scopes if credentials else None)
+    if not overbroad:
+        return None
+    return overbroad_token_message(user_google_email, overbroad)
+
+
+def find_overbroad_stored_tokens() -> Dict[str, List[str]]:
+    """Map each stored user whose token ``gmail:metadata`` refuses to its extra scopes.
+
+    Empty unless Gmail runs at ``metadata``. Used for the startup check.
+    """
+    refused: Dict[str, List[str]] = {}
+    store = get_credential_store()
+    for user_email in store.list_users():
+        credentials = store.get_credential(user_email)
+        overbroad = get_overbroad_token_scopes(
+            credentials.scopes if credentials else None
+        )
+        if overbroad:
+            refused[user_email] = overbroad
+    return refused
+
+
 async def get_authenticated_google_service(
     service_name: str,  # "gmail", "calendar", "drive", "docs"
     version: str,  # "v1", "v3"
@@ -1517,6 +1591,12 @@ async def get_authenticated_google_service(
                 "gateway_assertion" if is_trust_gateway_identity() else None
             ),
         )
+
+        refusal = await asyncio.to_thread(
+            _stored_token_refusal_message, user_google_email
+        )
+        if refusal:
+            auth_response = f"{refusal}\n\n{auth_response}"
 
         # Extract the auth URL from the response and raise with it
         raise GoogleAuthenticationError(auth_response)
