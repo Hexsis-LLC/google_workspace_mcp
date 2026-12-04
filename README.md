@@ -340,7 +340,7 @@ Files are added as read-only unless you ask for write access: tell the assistant
 
 Folders cannot be picked. Google grants access one file at a time, and picking a folder would not give access to the files inside it.
 
-**Seeing the list.** Ask the assistant (`list_allowed_files`), or open the local page: `open_file_picker` returns its link, of the form `http://localhost:8000/picker?k=...`. The page shows each file's name, ID, access and date added, and has buttons to switch a file between read-only and writable, to remove it, and to pick more. The link is valid until the server restarts. The list itself is `drive_file_allowlist.json` in the credentials directory (`~/.google_workspace_mcp/credentials` by default), readable only by you.
+**Seeing the list.** Ask the assistant (`list_allowed_files`), or open the local page: `open_file_picker` returns its link, of the form `http://localhost:8000/picker?k=...`. The page shows each file's name, ID, access and date added, and has buttons to switch a file between read-only and writable, to remove it, and to pick more. The link stays valid for a day. The list itself is `drive_file_allowlist.json` in the credentials directory (`~/.google_workspace_mcp/credentials` by default), readable only by you.
 
 **Removing a file.** Ask the assistant (`remove_allowed_file`) or press **Remove** on the local page. The server refuses that file from then on, for reading and writing. It stays refused until you pick it again in the picker: the assistant cannot put it back by itself.
 

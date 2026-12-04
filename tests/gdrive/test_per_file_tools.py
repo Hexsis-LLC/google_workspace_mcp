@@ -72,11 +72,9 @@ def _per_file_level(monkeypatch, tmp_path):
         drive_tools, "ensure_stdio_oauth_callback_available", lambda: (True, "")
     )
     monkeypatch.setattr(pages, "get_oauth_base_url", lambda: "http://localhost:8000")
-    picker._pending.clear()
     set_permissions({"drive": "file", "docs": "file", "sheets": "file"})
     yield
     set_permissions(None)
-    picker._pending.clear()
 
 
 @pytest.fixture

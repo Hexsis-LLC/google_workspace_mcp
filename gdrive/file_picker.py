@@ -16,23 +16,27 @@ user copies the address they were sent to and it is registered with the
 A pick grants the files to the app, not to one token, so the server's stored
 token can open them straight away. The short-lived token Google issues for the
 pick itself is exchanged to finish the flow and then dropped.
+
+Open picks are kept in a file in the credentials directory, as sign-in states
+are, so the redirect can be finished by whichever server process receives it.
 """
 
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import os
 import secrets
-import threading
 import time
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from googleapiclient.errors import HttpError
 
-from auth.google_auth import create_oauth_flow
+from auth.google_auth import create_oauth_flow, get_default_credentials_dir
+from auth.oauth21_session_store import _lock_file_exclusive, _unlock_file
 from auth.oauth_config import get_oauth_redirect_uri
 from auth.scopes import DRIVE_FILE_SCOPE
 from gdrive.file_allowlist import (
@@ -53,6 +57,8 @@ PICKER_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 # sign-in before looking anything up.
 PICKER_STATE_PREFIX = "filepick-"
 PENDING_PICK_TTL_SECONDS = 30 * 60
+# Open picks and the local page's keys, shared by every process of this server.
+PICKER_STATE_FILENAME = "drive_file_picker_state.json"
 
 FILE_FIELDS = "id,name,mimeType,webViewLink,trashed"
 
@@ -72,7 +78,7 @@ class PendingPick:
     access: str
     code_verifier: str
     redirect_uri: str
-    created: float = field(default_factory=time.monotonic)
+    created: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True)
@@ -93,14 +99,57 @@ class RegisterResult:
     failed: Dict[str, str] = field(default_factory=dict)
 
 
-_pending: Dict[str, PendingPick] = {}
-_pending_lock = threading.Lock()
+def update_picker_state(
+    mutator: Callable[[Dict[str, Any]], Tuple[Any, bool]],
+) -> Any:
+    """Read, change and save the shared picker state under an exclusive lock.
+
+    *mutator* gets the state and returns ``(result, changed)``. The file holds
+    nothing lasting: a damaged one is treated as empty, which only means open
+    picker links have to be requested again.
+    """
+    directory = get_default_credentials_dir()
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, PICKER_STATE_FILENAME)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as handle:
+        _lock_file_exclusive(handle)
+        try:
+            try:
+                data = json.loads(handle.read() or "{}")
+            except json.JSONDecodeError:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            result, changed = mutator(data)
+            if changed:
+                handle.seek(0)
+                handle.truncate()
+                json.dump(data, handle)
+            return result
+        finally:
+            _unlock_file(handle)
 
 
-def _drop_expired_locked() -> None:
-    cutoff = time.monotonic() - PENDING_PICK_TTL_SECONDS
-    for state in [s for s, pick in _pending.items() if pick.created < cutoff]:
-        del _pending[state]
+def _open_picks(data: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
+    """Return the state's open picks with the expired ones dropped."""
+    picks = data.setdefault("picks", {})
+    cutoff = time.time() - PENDING_PICK_TTL_SECONDS
+    expired = [
+        state
+        for state, pick in picks.items()
+        if not isinstance(pick, dict) or pick.get("created", 0) < cutoff
+    ]
+    for state in expired:
+        del picks[state]
+    return picks, bool(expired)
+
+
+def _to_pick(raw: Optional[Dict[str, Any]]) -> Optional[PendingPick]:
+    try:
+        return PendingPick(**raw) if raw else None
+    except TypeError:
+        return None
 
 
 def start_pick(account: str, access: str = ACCESS_READ) -> str:
@@ -118,15 +167,19 @@ def start_pick(account: str, access: str = ACCESS_READ) -> str:
         scopes=[DRIVE_FILE_SCOPE], redirect_uri=redirect_uri, state=state
     ).client_config["client_id"]
 
-    with _pending_lock:
-        _drop_expired_locked()
-        _pending[state] = PendingPick(
-            state=state,
-            account=account,
-            access=access,
-            code_verifier=code_verifier,
-            redirect_uri=redirect_uri,
-        )
+    pick = PendingPick(
+        state=state,
+        account=account,
+        access=access,
+        code_verifier=code_verifier,
+        redirect_uri=redirect_uri,
+    )
+
+    def store(data: Dict[str, Any]) -> Tuple[None, bool]:
+        _open_picks(data)[0][state] = asdict(pick)
+        return None, True
+
+    update_picker_state(store)
 
     params = {
         "client_id": client_id,
@@ -184,9 +237,12 @@ def parse_picker_redirect(url: str) -> PickerRedirect:
 
 def find_pending_pick(state: str) -> Optional[PendingPick]:
     """Return the pick this server started with *state*, if it is still open."""
-    with _pending_lock:
-        _drop_expired_locked()
-        return _pending.get(state)
+
+    def find(data: Dict[str, Any]) -> Tuple[Optional[PendingPick], bool]:
+        picks, changed = _open_picks(data)
+        return _to_pick(picks.get(state)), changed
+
+    return update_picker_state(find)
 
 
 def _exchange_code(pick: PendingPick, code: str) -> None:
@@ -211,9 +267,13 @@ async def confirm_pick(redirect: PickerRedirect) -> Optional[PendingPick]:
     accepts the authorization code. Each link confirms once. A redirect that
     cannot be confirmed proves nothing about what the user picked.
     """
-    with _pending_lock:
-        _drop_expired_locked()
-        pick = _pending.pop(redirect.state, None)
+
+    def take(data: Dict[str, Any]) -> Tuple[Optional[PendingPick], bool]:
+        picks, changed = _open_picks(data)
+        raw = picks.pop(redirect.state, None)
+        return _to_pick(raw), changed or raw is not None
+
+    pick = await asyncio.to_thread(update_picker_state, take)
     if pick is None or not redirect.code:
         return None
     try:

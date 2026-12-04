@@ -4,6 +4,9 @@ Google is replaced throughout: the code exchange is patched and Drive is
 ``FakeGoogle``. No live calls.
 """
 
+import json
+import os
+import stat
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -40,14 +43,10 @@ def _per_file_level(monkeypatch, tmp_path):
         "create_oauth_flow",
         lambda **kwargs: SimpleNamespace(client_config={"client_id": "client-123"}),
     )
-    picker._pending.clear()
-    pages._page_keys.clear()
-    pages._account_keys.clear()
     pages._notices.clear()
     set_permissions({"drive": "file"})
     yield
     set_permissions(None)
-    picker._pending.clear()
 
 
 @pytest.fixture
@@ -109,9 +108,29 @@ def test_each_link_has_its_own_state_and_remembers_the_access():
 
 def test_an_expired_link_is_forgotten(monkeypatch):
     state = _query(picker.start_pick(OWNER))["state"]
-    picker._pending[state].created -= picker.PENDING_PICK_TTL_SECONDS + 1
+    later = picker.time.time() + picker.PENDING_PICK_TTL_SECONDS + 1
+    monkeypatch.setattr(picker.time, "time", lambda: later)
 
     assert picker.find_pending_pick(state) is None
+
+
+def test_open_links_are_shared_through_a_private_file(tmp_path):
+    """Another process of this server may be the one that gets the redirect."""
+    state = _query(picker.start_pick(OWNER, "write"))["state"]
+
+    state_file = tmp_path / picker.PICKER_STATE_FILENAME
+    assert stat.S_IMODE(os.stat(state_file).st_mode) == 0o600
+    stored = json.loads(state_file.read_text())["picks"][state]
+    assert (stored["account"], stored["access"]) == (OWNER, "write")
+    assert picker.find_pending_pick(state).code_verifier == stored["code_verifier"]
+
+
+def test_a_damaged_state_file_only_loses_open_links(tmp_path):
+    (tmp_path / picker.PICKER_STATE_FILENAME).write_text("{broken")
+
+    assert picker.find_pending_pick("filepick-x") is None
+    state = _query(picker.start_pick(OWNER))["state"]
+    assert picker.find_pending_pick(state) is not None
 
 
 # --- The redirect --------------------------------------------------------------------
@@ -270,6 +289,19 @@ def test_page_needs_the_key(client):
     )
 
 
+def test_page_link_is_stable_for_a_day_then_replaced(client, monkeypatch):
+    first = pages.picker_page_url(OWNER)
+    assert pages.picker_page_url(OWNER) == first
+    assert pages.picker_page_url("other@example.com") != first
+    assert first.startswith("http://localhost:8000/picker?k=")
+
+    later = pages.time.time() + pages.PAGE_KEY_TTL_SECONDS + 1
+    monkeypatch.setattr(pages.time, "time", lambda: later)
+
+    assert client.get(first.removeprefix("http://localhost:8000")).status_code == 403
+    assert pages.picker_page_url(OWNER) != first
+
+
 def test_page_does_not_exist_outside_the_per_file_level(client):
     key = _key()
     set_permissions({"drive": "readonly"})
@@ -302,6 +334,33 @@ def test_page_starts_a_pick_with_the_chosen_access(client):
     location = response.headers["location"]
     assert location.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
     assert picker.find_pending_pick(_query(location)["state"]).access == "write"
+
+
+def test_page_reports_a_pick_that_cannot_be_started(client, monkeypatch):
+    def no_client(**kwargs):
+        raise FileNotFoundError("OAuth client secrets file not found")
+
+    monkeypatch.setattr(picker, "create_oauth_flow", no_client)
+    key = _key()
+
+    response = client.post("/picker", data={"k": key, "action": "start"})
+
+    assert response.status_code == 303
+    assert "OAuth client secrets file not found" in client.get(f"/picker?k={key}").text
+
+
+def test_picker_files_are_not_mistaken_for_accounts(tmp_path, allowlist):
+    """The credential store lists accounts from the same directory."""
+    from auth.credential_store import LocalDirectoryCredentialStore
+
+    allowlist.add(OWNER, file_id=DOC_ID, name="Plan", mime_type="x/y", link="")
+    picker.start_pick(OWNER)
+
+    assert sorted(os.listdir(tmp_path)) == [
+        "drive_file_allowlist.json",
+        "drive_file_picker_state.json",
+    ]
+    assert LocalDirectoryCredentialStore(str(tmp_path)).list_users() == []
 
 
 def test_page_removes_a_file_and_switches_access(client, allowlist):

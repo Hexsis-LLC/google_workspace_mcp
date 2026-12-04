@@ -7,16 +7,18 @@ same listener as ``/oauth2callback``, so it is reachable wherever that is: on th
 machine running the server, or through an SSH tunnel to it.
 
 The page changes what the assistant may touch, so it is only served to a holder
-of the unguessable key in the link ``open_file_picker`` returns. The key lives in
-memory and dies with the server process.
+of the unguessable key in the link ``open_file_picker`` returns. The key is kept
+with the open picks in the credentials directory, so the link works whichever
+server process answers, and is replaced after a day.
 """
 
 import asyncio
 import logging
 import secrets
 import threading
+import time
 from html import escape
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlencode
 
 from starlette.requests import Request
@@ -43,6 +45,7 @@ from gdrive.file_picker import (
     parse_picker_redirect,
     register_files,
     start_pick,
+    update_picker_state,
 )
 from core.utils import UserInputError
 
@@ -51,12 +54,10 @@ logger = logging.getLogger(__name__)
 PICKER_PATH = "/picker"
 _MAX_FORM_BYTES = 4096
 
-# key -> account, and the reverse. One key per account per server process.
-_page_keys: Dict[str, str] = {}
-_account_keys: Dict[str, str] = {}
-# key -> a notice shown once on the next page load.
+PAGE_KEY_TTL_SECONDS = 24 * 60 * 60
+# key -> a notice shown once on the next page load, by the process that set it.
 _notices: Dict[str, str] = {}
-_keys_lock = threading.Lock()
+_notices_lock = threading.Lock()
 
 _HEADERS = {
     "Cache-Control": "no-store",
@@ -121,16 +122,37 @@ def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
     return HTMLResponse(html, status_code=status_code, headers=_HEADERS)
 
 
+def _live_keys(data: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
+    """Return the state's page keys (account -> key record), minus expired ones."""
+    keys = data.setdefault("page_keys", {})
+    cutoff = time.time() - PAGE_KEY_TTL_SECONDS
+    expired = [
+        account
+        for account, record in keys.items()
+        if not isinstance(record, dict) or record.get("created", 0) < cutoff
+    ]
+    for account in expired:
+        del keys[account]
+    return keys, bool(expired)
+
+
+def _page_key(account: str) -> str:
+    """Return the page key for *account*, making one when none is live."""
+    account = account.strip().lower()
+
+    def get_or_create(data: Dict[str, Any]) -> Tuple[str, bool]:
+        keys, changed = _live_keys(data)
+        if account not in keys:
+            keys[account] = {"key": secrets.token_urlsafe(24), "created": time.time()}
+            changed = True
+        return keys[account]["key"], changed
+
+    return update_picker_state(get_or_create)
+
+
 def _page_path(account: str) -> str:
     """Return the keyed path of the allowed-files page for *account*."""
-    account = account.strip().lower()
-    with _keys_lock:
-        key = _account_keys.get(account)
-        if key is None:
-            key = secrets.token_urlsafe(24)
-            _account_keys[account] = key
-            _page_keys[key] = account
-    return f"{PICKER_PATH}?{urlencode({'k': key})}"
+    return f"{PICKER_PATH}?{urlencode({'k': _page_key(account)})}"
 
 
 def picker_page_url(account: str) -> str:
@@ -141,18 +163,21 @@ def picker_page_url(account: str) -> str:
 def _account_for_key(key: Optional[str]) -> Optional[str]:
     if not key:
         return None
-    with _keys_lock:
-        for known, account in _page_keys.items():
-            if secrets.compare_digest(known, key):
-                return account
-    return None
+
+    def find(data: Dict[str, Any]) -> Tuple[Optional[str], bool]:
+        keys, changed = _live_keys(data)
+        for account, record in keys.items():
+            if secrets.compare_digest(str(record.get("key")), key):
+                return account, changed
+        return None, changed
+
+    return update_picker_state(find)
 
 
 def _set_notice(account: str, html: str) -> None:
-    with _keys_lock:
-        key = _account_keys.get(account.strip().lower())
-        if key:
-            _notices[key] = html
+    key = _page_key(account)
+    with _notices_lock:
+        _notices[key] = html
 
 
 def _result_notice(result: RegisterResult, access: str) -> str:
@@ -279,18 +304,18 @@ async def picker_page(request: Request) -> Response:
         body = (await request.body())[:_MAX_FORM_BYTES].decode("utf-8", "replace")
         form = {name: values[0] for name, values in parse_qs(body).items()}
     key = form.get("k") or request.query_params.get("k") or ""
-    account = _account_for_key(key)
+    account = await asyncio.to_thread(_account_for_key, key)
     if account is None:
         return _page(
             "Link expired",
             "<h1>This link is no longer valid</h1><p>Links to this page stop "
-            "working when the server restarts. Ask the assistant to open the "
-            "file picker again for a new one.</p>",
+            "working after a day. Ask the assistant to open the file picker "
+            "again for a new one.</p>",
             status_code=403,
         )
 
     if request.method != "POST":
-        with _keys_lock:
+        with _notices_lock:
             notice = _notices.pop(key, "")
         return render_manage_page(account, key, notice)
 
@@ -324,6 +349,13 @@ async def picker_page(request: Request) -> Response:
                 )
     except (UserInputError, AllowlistError) as e:
         _set_notice(account, f"<div class='notice bad'>{escape(str(e))}</div>")
+    except Exception as e:
+        # For example no OAuth client configured: say so on the page.
+        logger.error("File picker page action %r failed: %s", action, e)
+        _set_notice(
+            account,
+            f"<div class='notice bad'>That did not work: {escape(str(e))}</div>",
+        )
     return RedirectResponse(
         f"{PICKER_PATH}?{urlencode({'k': key})}", status_code=303, headers=_HEADERS
     )
