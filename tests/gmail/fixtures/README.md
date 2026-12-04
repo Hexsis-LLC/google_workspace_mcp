@@ -49,7 +49,7 @@ drifts.
 - **Boundary** matches `^0{12}[0-9a-f]{16}$` (the `gmail_boundary()` generator).
 
 ## Files
-- `metadata_threads.json` - synthetic `labels.list`, `threads.list` and `threads.get`
+- `metadata_threads.json` - synthetic `labels.list` and `threads.get`
   responses in the Gmail API v1 shape, for the headers-only (`gmail:metadata`) tools.
   No real mail: every address is on a reserved `.example` domain. Each message carries
   a snippet, body data, an attachment part and extra headers tagged `MUST-NOT-LEAK`,

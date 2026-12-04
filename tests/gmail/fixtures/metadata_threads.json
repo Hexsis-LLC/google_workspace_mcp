@@ -1,5 +1,5 @@
 {
-  "_comment": "Synthetic data shaped like Gmail API v1 responses. No real mail. Regenerate: see README.md.",
+  "_comment": "Synthetic data shaped like Gmail API v1 responses. No real mail. List calls are derived from threads_get by the test double.",
   "owner": "owner@example.com",
   "labels_list": {
     "labels": [
@@ -34,60 +34,6 @@
         "type": "user"
       }
     ]
-  },
-  "threads_list": {
-    "": {
-      "threads": [
-        {
-          "id": "t-alias",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        },
-        {
-          "id": "t-contract",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        },
-        {
-          "id": "t-lunch",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        },
-        {
-          "id": "t-invoice",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        }
-      ],
-      "resultSizeEstimate": 4,
-      "nextPageToken": "page-2"
-    },
-    "page-2": {
-      "threads": [
-        {
-          "id": "t-old",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        },
-        {
-          "id": "t-older",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        }
-      ],
-      "resultSizeEstimate": 2,
-      "nextPageToken": "page-3"
-    },
-    "page-3": {
-      "threads": [
-        {
-          "id": "t-ancient",
-          "snippet": "SNIPPET-MUST-NOT-LEAK list preview",
-          "historyId": "900100"
-        }
-      ],
-      "resultSizeEstimate": 1
-    }
   },
   "threads_get": {
     "t-invoice": {
