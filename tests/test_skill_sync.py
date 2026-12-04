@@ -18,6 +18,7 @@ import gcontacts.contacts_tools  # noqa: F401
 import gdocs.docs_tools  # noqa: F401
 import gdrive.drive_tools  # noqa: F401
 import gforms.forms_tools  # noqa: F401
+import gmail.gmail_metadata_tools  # noqa: F401
 import gmail.gmail_tools  # noqa: F401
 import gsearch.search_tools  # noqa: F401
 import gsheets.sheets_tools  # noqa: F401

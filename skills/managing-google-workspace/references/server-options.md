@@ -31,9 +31,10 @@ These mirror the MCP server's own flags. **Default setup**: use stdio transport 
 | `--tool-tier core` | Minimal tools (core / extended / complete) |
 | `--tool-tier extended` | Balanced set -- core + management tools |
 | `--permissions gmail:organize drive:readonly` | Per-service permission levels. Mutually exclusive with `--read-only` and `--tools` |
+| `--permissions gmail:metadata` | Headers-only Gmail: requests only the `gmail.metadata` scope, so Google refuses bodies, attachments and search queries. Loads the three headers-only tools in place of the other Gmail tools |
 | `--disabled-tools send_gmail_message` | Block individual tools by name. Composes with every option above |
 
-Gmail permission levels: `readonly`, `organize`, `drafts`, `send`, `full` (cumulative).
+Gmail permission levels: `readonly`, `organize`, `drafts`, `send`, `full` (cumulative), plus the standalone `metadata` (headers only; cannot be joined with `+`).
 Tasks permission levels: `readonly`, `manage`, `full` (cumulative; `manage` allows create/update/move but excludes delete).
 Other services: `readonly`, `full`.
 

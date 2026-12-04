@@ -20,6 +20,7 @@ from auth.auth_info_middleware import AuthInfoMiddleware
 from core.camel_case_middleware import CamelCaseArgumentsMiddleware, to_snake_case
 from core.portable_schema_middleware import PortableSchemaMiddleware
 from core.tool_descriptions import docstring_description
+from core.tool_registry import get_permission_blocked_tools
 from core.toolset_header_middleware import ToolsetHeaderMiddleware
 from auth.google_auth import (
     check_client_secrets,
@@ -46,6 +47,7 @@ from auth.oauth_responses import (
     create_success_response,
     create_server_error_response,
 )
+from auth.permissions import permission_denied_message
 from auth.scopes import PROTOCOL_AUTH_SCOPES, SCOPES, get_current_scopes  # noqa
 from core.config import (
     USER_GOOGLE_EMAIL,
@@ -56,6 +58,7 @@ from core.config import (
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import fastmcp
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from auth.google_oauth_provider import GoogleProvider
 from fastmcp.server.lifespan import lifespan
 from fastmcp.utilities.types import AnyFunction
@@ -549,6 +552,10 @@ class SecureFastMCP(FastMCP):
         arguments against the function signature BEFORE calling the tool, so we must
         inject the default BEFORE that validation step.
         """
+        denied_scopes = get_permission_blocked_tools().get(name)
+        if denied_scopes is not None:
+            # Removed by --permissions: refuse with the reason, not "Unknown tool".
+            raise ToolError(permission_denied_message(name, denied_scopes))
         arguments = arguments or {}
         if is_trust_gateway_identity():
             # The verified gateway principal is authoritative for every tool, and the

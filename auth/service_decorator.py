@@ -11,6 +11,7 @@ from contextlib import ExitStack
 
 from google.auth.exceptions import RefreshError
 from google.oauth2 import service_account as google_service_account
+from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token, get_context
 from auth.google_auth import (
     GoogleAuthenticationError,
@@ -35,6 +36,12 @@ from auth.oauth_config import (
     is_external_oauth21_provider,
     is_service_account_enabled,
     is_trust_gateway_identity,
+)
+from auth.permissions import (
+    get_overbroad_token_scopes,
+    get_permission_denied_scopes,
+    overbroad_token_message,
+    permission_denied_message,
 )
 from core.context import set_fastmcp_session_id
 from core.telemetry import record_authenticated_user, record_google_principal
@@ -83,6 +90,24 @@ logger = logging.getLogger(__name__)
 
 class GoogleScopeError(GoogleAuthenticationError):
     """The authenticated account has not granted this tool's permissions."""
+
+
+def _refuse_overbroad_token(token_scopes, user_email: Optional[str]) -> None:
+    """Under gmail:metadata, never use a token with a broader Gmail scope."""
+    overbroad = get_overbroad_token_scopes(token_scopes)
+    if overbroad:
+        raise GoogleAuthenticationError(overbroad_token_message(user_email, overbroad))
+
+
+def _refuse_if_permission_denied(tool_name: str, required_scopes: List[str]) -> None:
+    """Fail closed when --permissions withholds a scope the tool needs.
+
+    Such tools are also removed at startup; this holds even if one stays
+    registered, and runs before any credential is loaded.
+    """
+    denied_scopes = get_permission_denied_scopes(required_scopes)
+    if denied_scopes:
+        raise ToolError(permission_denied_message(tool_name, denied_scopes))
 
 
 def _missing_scope_message(service_name: str, error: GoogleScopeError) -> str:
@@ -458,6 +483,7 @@ async def get_authenticated_google_service_oauth21(
         if not scopes_available and getattr(access_token, "scopes", None):
             scopes_available = set(access_token.scopes)
 
+        _refuse_overbroad_token(scopes_available, resolved_email)
         if not has_required_scopes(scopes_available, required_scopes):
             raise GoogleScopeError(
                 f"OAuth credentials lack required scopes. Need: {required_scopes}, Have: {sorted(scopes_available)}"
@@ -491,6 +517,7 @@ async def get_authenticated_google_service_oauth21(
     else:
         scopes_available = set(credentials.scopes)
 
+    _refuse_overbroad_token(scopes_available, user_google_email)
     if not has_required_scopes(scopes_available, required_scopes):
         raise GoogleScopeError(
             f"OAuth 2.1 credentials lack required scopes. Need: {required_scopes}, Have: {sorted(scopes_available)}"
@@ -820,6 +847,7 @@ def require_google_service(
         async def wrapper(*args, **kwargs):
             # Note: `args` and `kwargs` are now the arguments for the *wrapper*,
             # which does not include 'service'.
+            _refuse_if_permission_denied(func.__name__, _resolve_scopes(scopes))
 
             # Get authentication context early to determine OAuth mode
             authenticated_user, auth_method, mcp_session_id = await _get_auth_context(
@@ -978,6 +1006,7 @@ def require_multiple_services(service_configs: List[Dict[str, Any]]):
         async def wrapper(*args, **kwargs):
             # Get authentication context early
             tool_name = func.__name__
+            _refuse_if_permission_denied(tool_name, wrapper._required_google_scopes)
             authenticated_user, auth_method, mcp_session_id = await _get_auth_context(
                 tool_name
             )

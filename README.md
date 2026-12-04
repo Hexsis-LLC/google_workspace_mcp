@@ -253,6 +253,52 @@ uvx workspace-mcp --transport streamable-http --tool-tier core
 
 **Per-request toolsets** let HTTP clients sharing one server see different tools, using the same headers as the GitHub MCP server. `X-MCP-Toolsets` takes comma-separated service names (the `--tools` names, e.g. `gmail,drive`) and `X-MCP-Tools` takes comma-separated tool names (e.g. `search_gmail_messages`); when both are sent the request gets the union. Names ignore case and whitespace, unknown names match nothing, and a blank or missing header leaves the tool list unchanged. Headers only narrow what the server already loaded: a tool removed by the tier, `--tools`, `--read-only`, `--permissions` or `--disabled-tools` stays unavailable, and calls to tools outside the request's selection fail as unknown tools.
 
+### Headers-only Gmail (`gmail:metadata`)
+
+For an assistant that should see who wrote, when and about what, but never what a message says. At this level the OAuth token holds only Google's `gmail.metadata` scope, so Google itself refuses message bodies, attachments and search queries - a bug or a prompt injection in this server cannot read them either.
+
+```bash
+uvx workspace-mcp --permissions gmail:metadata calendar:readonly drive:readonly
+```
+
+From a checkout: `uv run main.py --permissions gmail:metadata calendar:readonly drive:readonly`.
+
+That command requests exactly these scopes:
+
+| Scope | Why |
+|-------|-----|
+| `https://www.googleapis.com/auth/gmail.metadata` | Gmail headers and labels |
+| `https://www.googleapis.com/auth/calendar.readonly` | Read calendars and events |
+| `https://www.googleapis.com/auth/drive.readonly` | Read Drive files |
+| `openid`, `https://www.googleapis.com/auth/userinfo.email` | Identify the signed-in account |
+| `https://www.googleapis.com/auth/userinfo.profile` | Part of the server's base sign-in scopes (name and picture) |
+
+**What it can do.** Gmail is served by three tools that replace all the others:
+
+| Tool | Returns |
+|------|---------|
+| `list_gmail_thread_headers` | Threads under a label in a date window, filtered on From, To, Cc and Subject of the newest labelled message |
+| `get_gmail_thread_headers` | The headers of every message in one thread |
+| `list_threads_awaiting_reply` | Threads whose latest message is not from you, optionally limited to sender domains |
+
+Each thread comes back with its ID, the From, To, Cc, Subject and Date of its latest message, its labels, its message count and whether the latest message is from you. Nothing else is returned: the tools ask Gmail for those five headers only and drop `snippet` from every response.
+
+**What it can't do.**
+
+- No Gmail search syntax. Google rejects the `q` parameter with this scope, so tools list messages by label (`INBOX` by default), newest first, and filter the headers locally. Filters are case-insensitive substring matches, not Gmail operators. A thread is judged at its newest message carrying the label.
+- No message bodies, snippets or attachments, and no sending, drafting, label changes or filters. Those tools are hidden, and calling one returns an error naming the permission level instead of running.
+- `gmail:metadata` stands alone: it cannot be joined with another Gmail level (`gmail:metadata+send` is rejected), and the levels above it do not include it.
+
+**Limits.**
+
+- Subject lines are headers, so they are visible.
+- Without search, every thread considered costs Gmail quota, and Google allows 6,000 units a minute per user: 20 units to read a thread's newest labelled message, plus 40 to read the thread once that message passes the filters. So a call considers at most `scan_budget` threads (100 by default, 150 at most), spends no more than about half of the minute's quota, and returns a `page_token` to continue. It stops as soon as `max_results` threads match or the messages are older than `since`.
+- If Gmail still refuses for quota, the tool retries with exponential backoff, then returns what it found with a note ("Stopped early: Gmail rate limit; N of M threads scanned") and a `page_token`, instead of an error.
+- Finding one sender's mail in a busy inbox is the expensive case: about 300 threads a minute is the ceiling, so two weeks of a 60-thread-a-day inbox takes several calls over about three minutes. A Gmail filter that labels that sender's mail makes it cheap: pass the label as `label` and only its messages are read.
+- "Awaiting reply" means only that the latest message in the thread (ignoring drafts, spam and trash) was not sent by you, so newsletters and notifications count. Use `sender_domains` or a label to narrow it. Your own mail is recognised by Gmail's `SENT` label, which also covers send-as aliases.
+- A stored token with any broader Gmail scope is refused, at startup and on every call, and you are asked to re-authorise. The check reads the scopes Google reported when the token was issued. Re-authorising issues a headers-only token; to retire the old grant as well, remove the app's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) first.
+- Google classes `gmail.metadata` as a restricted scope. Your own OAuth client in testing mode, or an internal Workspace app, can use it without a review.
+
 ## Connect Your Client
 
 **Claude Desktop, web & mobile** - run the server in HTTP mode and add it as a **Connector** (Settings → Connectors → Add custom connector). This is the recommended path; the [Connector guide](https://workspacemcp.com/guides/claude-connectors?utm_source=github.com&utm_medium=referral&utm_campaign=readme&utm_content=clients-connectors) has step-by-step screenshots. Legacy stdio configuration remains available for clients without Connector support - see the [FAQ](https://workspacemcp.com/welcome/faq?utm_source=github.com&utm_medium=referral&utm_campaign=readme&utm_content=clients-connectors-faq).

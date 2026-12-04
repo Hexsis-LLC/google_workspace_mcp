@@ -36,6 +36,13 @@ GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 GMAIL_LABELS_SCOPE = "https://www.googleapis.com/auth/gmail.labels"
 GMAIL_SETTINGS_BASIC_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
+# Headers and labels only: Google refuses bodies, attachments and the ``q`` search
+# parameter. Deliberately absent from GMAIL_SCOPES and SCOPE_HIERARCHY: the scope
+# restricts rather than adds, so it is only ever requested on its own, by the
+# ``gmail:metadata`` permission level.
+GMAIL_METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
+_GMAIL_SCOPE_PREFIX = "https://www.googleapis.com/auth/gmail."
+_GMAIL_FULL_ACCESS_SCOPE = "https://mail.google.com"
 
 # Google Chat API scopes
 CHAT_READONLY_SCOPE = "https://www.googleapis.com/auth/chat.messages.readonly"
@@ -136,6 +143,19 @@ def has_required_scopes(available_scopes, required_scopes):
         if broad_scope in available:
             expanded.update(covered)
     return all(scope in expanded for scope in required)
+
+
+def gmail_scopes_beyond_metadata(scopes) -> list[str]:
+    """Return the Gmail scopes in *scopes* that grant more than gmail.metadata."""
+    return sorted(
+        scope
+        for scope in set(scopes or [])
+        if scope != GMAIL_METADATA_SCOPE
+        and (
+            scope.startswith(_GMAIL_SCOPE_PREFIX)
+            or scope.rstrip("/") == _GMAIL_FULL_ACCESS_SCOPE
+        )
+    )
 
 
 # Base OAuth scopes required for user identification

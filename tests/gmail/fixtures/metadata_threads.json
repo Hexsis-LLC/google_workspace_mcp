@@ -1,0 +1,846 @@
+{
+  "_comment": "Synthetic data shaped like Gmail API v1 responses. No real mail. List calls are derived from threads_get by the test double.",
+  "owner": "owner@example.com",
+  "labels_list": {
+    "labels": [
+      {
+        "id": "INBOX",
+        "name": "INBOX",
+        "type": "system"
+      },
+      {
+        "id": "SENT",
+        "name": "SENT",
+        "type": "system"
+      },
+      {
+        "id": "DRAFT",
+        "name": "DRAFT",
+        "type": "system"
+      },
+      {
+        "id": "UNREAD",
+        "name": "UNREAD",
+        "type": "system"
+      },
+      {
+        "id": "IMPORTANT",
+        "name": "IMPORTANT",
+        "type": "system"
+      },
+      {
+        "id": "Label_7",
+        "name": "Clients/Acme",
+        "type": "user"
+      }
+    ]
+  },
+  "threads_get": {
+    "t-invoice": {
+      "id": "t-invoice",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-inv-1",
+          "threadId": "t-invoice",
+          "labelIds": [
+            "INBOX",
+            "Label_7"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Q4 invoice",
+          "historyId": "900100",
+          "internalDate": "1795878000000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Dana Reyes <dana@acme.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Cc",
+                "value": "ap@acme.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Q4 invoice"
+              },
+              {
+                "name": "Date",
+                "value": "Sat, 28 Nov 2026 15:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "m-inv-2",
+          "threadId": "t-invoice",
+          "labelIds": [
+            "SENT",
+            "Label_7"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Re: Q4 invoice",
+          "historyId": "900100",
+          "internalDate": "1795944600000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Owner Person <owner@example.com>"
+              },
+              {
+                "name": "To",
+                "value": "dana@acme.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: Q4 invoice"
+              },
+              {
+                "name": "Date",
+                "value": "Sun, 29 Nov 2026 09:30:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "m-inv-3",
+          "threadId": "t-invoice",
+          "labelIds": [
+            "INBOX",
+            "UNREAD",
+            "Label_7"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Re: Q4 invoice",
+          "historyId": "900100",
+          "internalDate": "1796030042000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Dana Reyes <dana@acme.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Cc",
+                "value": "ap@acme.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: Q4 invoice"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 30 Nov 2026 09:14:02 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-lunch": {
+      "id": "t-lunch",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-lunch-1",
+          "threadId": "t-lunch",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Lunch?",
+          "historyId": "900100",
+          "internalDate": "1795975200000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Sam Okafor <sam@friends.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Subject",
+                "value": "Lunch?"
+              },
+              {
+                "name": "Date",
+                "value": "Sun, 29 Nov 2026 18:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "m-lunch-2",
+          "threadId": "t-lunch",
+          "labelIds": [
+            "SENT"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Re: Lunch?",
+          "historyId": "900100",
+          "internalDate": "1796040000000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Owner Person <owner@example.com>"
+              },
+              {
+                "name": "To",
+                "value": "sam@friends.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: Lunch?"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 30 Nov 2026 12:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-contract": {
+      "id": "t-contract",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-con-1",
+          "threadId": "t-contract",
+          "labelIds": [
+            "INBOX",
+            "IMPORTANT"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Contract draft",
+          "historyId": "900100",
+          "internalDate": "1796112000000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Lee Tanaka <lee@legal.partner.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Subject",
+                "value": "Contract draft"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 01 Dec 2026 08:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "m-con-2",
+          "threadId": "t-contract",
+          "labelIds": [
+            "DRAFT"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Re: Contract draft",
+          "historyId": "900100",
+          "internalDate": "1796115600000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Owner Person <owner@example.com>"
+              },
+              {
+                "name": "To",
+                "value": "lee@legal.partner.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: Contract draft"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 01 Dec 2026 09:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-alias": {
+      "id": "t-alias",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-alias-1",
+          "threadId": "t-alias",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Renewal quote",
+          "historyId": "900100",
+          "internalDate": "1796054400000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Pat Moreau <pat@vendor.example>"
+              },
+              {
+                "name": "To",
+                "value": "sales@alias.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Renewal quote"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 30 Nov 2026 16:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "m-alias-2",
+          "threadId": "t-alias",
+          "labelIds": [
+            "SENT"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Re: Renewal quote",
+          "historyId": "900100",
+          "internalDate": "1796119200000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Sales Desk <sales@alias.example>"
+              },
+              {
+                "name": "To",
+                "value": "pat@vendor.example"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: Renewal quote"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 01 Dec 2026 10:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-old": {
+      "id": "t-old",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-old-1",
+          "threadId": "t-old",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of October statement",
+          "historyId": "900100",
+          "internalDate": "1794308400000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Old Sender <old@acme.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Subject",
+                "value": "October statement"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 10 Nov 2026 11:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-older": {
+      "id": "t-older",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-older-1",
+          "threadId": "t-older",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of September statement",
+          "historyId": "900100",
+          "internalDate": "1793876400000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Old Sender <old@acme.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Subject",
+                "value": "September statement"
+              },
+              {
+                "name": "Date",
+                "value": "Thu, 05 Nov 2026 11:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "t-ancient": {
+      "id": "t-ancient",
+      "historyId": "900100",
+      "snippet": "SNIPPET-MUST-NOT-LEAK thread preview",
+      "messages": [
+        {
+          "id": "m-ancient-1",
+          "threadId": "t-ancient",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "SNIPPET-MUST-NOT-LEAK preview of Ancient thread",
+          "historyId": "900100",
+          "internalDate": "1767610800000",
+          "sizeEstimate": 4096,
+          "payload": {
+            "partId": "",
+            "mimeType": "multipart/alternative",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Delivered-To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Received",
+                "value": "by 2002:a05:HEADER-MUST-NOT-LEAK"
+              },
+              {
+                "name": "From",
+                "value": "Old Sender <old@acme.example>"
+              },
+              {
+                "name": "To",
+                "value": "owner@example.com"
+              },
+              {
+                "name": "Subject",
+                "value": "Ancient thread"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 05 Jan 2026 11:00:00 +0000"
+              },
+              {
+                "name": "X-Secret-Token",
+                "value": "HEADER-MUST-NOT-LEAK"
+              }
+            ],
+            "body": {
+              "size": 42,
+              "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+            },
+            "parts": [
+              {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "secret.txt",
+                "body": {
+                  "attachmentId": "ATTACHMENT-MUST-NOT-LEAK",
+                  "size": 42,
+                  "data": "Qk9EWS1NVVNULU5PVC1MRUFLIHdpcmUgZGV0YWlscyA0MTExLTExMTE="
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

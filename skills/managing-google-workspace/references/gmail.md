@@ -7,6 +7,7 @@ MCP tools for Gmail message search, sending, drafting, labels, and filters. All 
 - Send & Draft: send_gmail_message, draft_gmail_message
 - Label Management: list_gmail_labels, manage_gmail_label, modify_gmail_message_labels, batch_modify_gmail_message_labels
 - Filter Management: list_gmail_filters, manage_gmail_filter
+- Headers-only (gmail:metadata): list_gmail_thread_headers, get_gmail_thread_headers, list_threads_awaiting_reply
 - Tips
 
 ---
@@ -243,6 +244,54 @@ Create, delete, update, or apply a filter. Update recreates the filter (Gmail ha
 **Criteria object keys:** `from`, `to`, `subject`, `query`, `negatedQuery`, `hasAttachment` (bool), `excludeChats` (bool), `size` (int), `sizeComparison` (string).
 
 **Filter action object keys:** `addLabelIds` (array), `removeLabelIds` (array), `forward` (string).
+
+---
+
+## Headers-only (gmail:metadata)
+
+Registered only when the server runs with `--permissions gmail:metadata`. The token then holds just the `gmail.metadata` scope, so Google refuses bodies, attachments and search queries, and every other Gmail tool is disabled. These tools list messages by label, newest first, and filter on the headers locally. They return From, To, Cc, Subject, Date, labels and IDs, never a snippet or body.
+
+Without search every thread considered costs Gmail quota (6,000 units a minute per user; 20 to 60 units a thread), so each call considers at most `scan_budget` threads and returns a `page_token` to continue. A response that ends with "Stopped early: Gmail rate limit" is partial: wait a minute, then call again with its `page_token`. For one sender in a busy inbox, prefer a label a Gmail filter applies to that sender over paging through `INBOX`.
+
+### list_gmail_thread_headers
+List threads by label and date window, with optional header filters.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| since | string | no | "7d" | Start of the window: ISO 8601 date/datetime (UTC unless an offset is given) or a relative age (`36h`, `7d`, `2w`) |
+| until | string | no | now | End of the window (exclusive), same formats |
+| labels | array of strings | no | ["INBOX"] | Label IDs or names; a message must carry all of them |
+| from_contains | string | no | | Case-insensitive text the From header must contain |
+| to_contains | string | no | | Case-insensitive text the To header must contain |
+| cc_contains | string | no | | Case-insensitive text the Cc header must contain |
+| subject_contains | string | no | | Case-insensitive text the Subject must contain |
+| max_results | integer | no | 25 | Stop once this many threads match (1 to 100) |
+| scan_budget | integer | no | 100 | Most threads to consider in this call (1 to 150) |
+| page_token | string | no | | Token from a previous response to continue the scan |
+
+A thread is judged at its newest message carrying the label(s): that message sets the thread's date and must satisfy every filter given.
+
+### get_gmail_thread_headers
+Headers of every message in one thread, without bodies.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| thread_id | string | yes | | From `list_gmail_thread_headers` or `list_threads_awaiting_reply` |
+| user_google_email | string | yes | | |
+
+### list_threads_awaiting_reply
+Threads whose latest message (ignoring drafts, spam and trash) is not from the account owner.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| since | string | yes | | Only threads whose latest message arrived at or after this time; same formats as above |
+| sender_domains | array of strings | no | | Only threads whose latest message is from one of these domains or their subdomains |
+| label | string | no | "INBOX" | Label ID or name the thread's newest incoming message must carry |
+| max_results | integer | no | 25 | Stop once this many threads match (1 to 100) |
+| scan_budget | integer | no | 100 | Most threads to consider in this call (1 to 150) |
+| page_token | string | no | | Token from a previous response to continue the scan |
 
 ---
 

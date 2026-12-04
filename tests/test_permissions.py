@@ -14,14 +14,23 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from auth.permissions import (
     get_allowed_scopes_set,
+    get_overbroad_token_scopes,
+    get_permission_denied_scopes,
     get_scopes_for_permission,
     get_scopes_for_union,
+    get_valid_levels,
     is_action_denied,
+    is_gmail_metadata_only,
+    overbroad_token_message,
     parse_permissions_arg,
+    permission_denied_message,
     set_permissions,
     SERVICE_PERMISSION_LEVELS,
 )
 from auth.scopes import (
+    CALENDAR_READONLY_SCOPE,
+    GMAIL_METADATA_SCOPE,
+    GMAIL_SETTINGS_BASIC_SCOPE,
     GMAIL_READONLY_SCOPE,
     GMAIL_LABELS_SCOPE,
     GMAIL_MODIFY_SCOPE,
@@ -297,3 +306,155 @@ class TestIsActionDeniedUnion:
         assert get_allowed_scopes_set() == {TASKS_SCOPE}
         assert is_action_denied("tasks", "delete") is False
         assert is_action_denied("tasks", "clear_completed") is False
+
+
+class TestGmailMetadataLevel:
+    """gmail:metadata is a standalone level below readonly: headers only."""
+
+    def test_metadata_is_the_lowest_gmail_level(self):
+        assert get_valid_levels("gmail") == [
+            "metadata",
+            "readonly",
+            "organize",
+            "drafts",
+            "send",
+            "full",
+        ]
+
+    def test_metadata_maps_to_the_metadata_scope_only(self):
+        assert get_scopes_for_permission("gmail", "metadata") == [GMAIL_METADATA_SCOPE]
+
+    @pytest.mark.parametrize(
+        "level", ["readonly", "organize", "drafts", "send", "full"]
+    )
+    def test_higher_levels_do_not_inherit_the_metadata_scope(self, level):
+        """The scope restricts rather than adds, so it must never ride along."""
+        assert GMAIL_METADATA_SCOPE not in get_scopes_for_permission("gmail", level)
+
+    def test_readonly_scopes_are_unchanged_by_the_new_level(self):
+        assert get_scopes_for_permission("gmail", "readonly") == [GMAIL_READONLY_SCOPE]
+
+    def test_parse_accepts_metadata(self):
+        assert parse_permissions_arg(["gmail:metadata"]) == {"gmail": "metadata"}
+
+    @pytest.mark.parametrize(
+        "spec",
+        ["gmail:metadata+readonly", "gmail:send+metadata", "gmail:metadata+full"],
+    )
+    def test_metadata_cannot_be_joined_with_other_levels(self, spec):
+        with pytest.raises(ValueError, match="cannot be combined"):
+            parse_permissions_arg([spec])
+
+    def test_union_helper_rejects_metadata_with_other_levels(self):
+        with pytest.raises(ValueError, match="cannot be combined"):
+            get_scopes_for_union("gmail", ["metadata", "readonly"])
+
+    def test_combined_flags_allow_exactly_three_service_scopes(self):
+        set_permissions(
+            parse_permissions_arg(
+                ["gmail:metadata", "calendar:readonly", "drive:readonly"]
+            )
+        )
+        assert get_allowed_scopes_set() == {
+            GMAIL_METADATA_SCOPE,
+            CALENDAR_READONLY_SCOPE,
+            DRIVE_READONLY_SCOPE,
+        }
+
+    def test_is_gmail_metadata_only(self):
+        assert is_gmail_metadata_only() is False
+        set_permissions({"gmail": "readonly"})
+        assert is_gmail_metadata_only() is False
+        set_permissions({"drive": "readonly"})
+        assert is_gmail_metadata_only() is False
+        set_permissions({"gmail": "metadata"})
+        assert is_gmail_metadata_only() is True
+
+
+class TestPermissionDeniedScopes:
+    """get_permission_denied_scopes() names what the active levels withhold."""
+
+    def test_nothing_is_denied_outside_permissions_mode(self):
+        assert get_permission_denied_scopes([GMAIL_SEND_SCOPE]) == []
+
+    def test_metadata_level_denies_every_other_gmail_scope(self):
+        set_permissions({"gmail": "metadata"})
+        assert get_permission_denied_scopes([GMAIL_METADATA_SCOPE]) == []
+        for scope in (
+            GMAIL_READONLY_SCOPE,
+            GMAIL_SEND_SCOPE,
+            GMAIL_COMPOSE_SCOPE,
+            GMAIL_MODIFY_SCOPE,
+            GMAIL_LABELS_SCOPE,
+            GMAIL_SETTINGS_BASIC_SCOPE,
+        ):
+            assert get_permission_denied_scopes([scope]) == [scope]
+
+    def test_no_hierarchy_expansion(self):
+        """organize holds gmail.modify, but that must not unlock gmail.send."""
+        set_permissions({"gmail": "organize"})
+        assert get_permission_denied_scopes(
+            [GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE]
+        ) == [GMAIL_SEND_SCOPE]
+
+    def test_message_names_the_tool_the_levels_and_the_alternative(self):
+        set_permissions({"gmail": "metadata", "drive": "readonly"})
+        message = permission_denied_message("send_gmail_message", [GMAIL_SEND_SCOPE])
+        assert "send_gmail_message" in message
+        assert "drive:readonly gmail:metadata" in message
+        assert GMAIL_SEND_SCOPE in message
+        assert "headers-only" in message
+        assert "list_threads_awaiting_reply" in message
+
+    def test_message_omits_the_gmail_hint_at_other_levels(self):
+        set_permissions({"gmail": "readonly"})
+        message = permission_denied_message("send_gmail_message", [GMAIL_SEND_SCOPE])
+        assert "headers-only" not in message
+
+
+class TestOverbroadTokenScopes:
+    """Under gmail:metadata a token may carry no other Gmail scope."""
+
+    def test_no_check_outside_the_metadata_level(self):
+        assert get_overbroad_token_scopes([GMAIL_READONLY_SCOPE]) == []
+        set_permissions({"gmail": "readonly"})
+        assert get_overbroad_token_scopes([GMAIL_MODIFY_SCOPE]) == []
+
+    def test_metadata_only_token_is_accepted(self):
+        set_permissions({"gmail": "metadata", "drive": "readonly"})
+        assert (
+            get_overbroad_token_scopes(
+                [GMAIL_METADATA_SCOPE, DRIVE_READONLY_SCOPE, "openid"]
+            )
+            == []
+        )
+        assert get_overbroad_token_scopes(None) == []
+
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            GMAIL_READONLY_SCOPE,
+            GMAIL_MODIFY_SCOPE,
+            GMAIL_SEND_SCOPE,
+            GMAIL_COMPOSE_SCOPE,
+            GMAIL_LABELS_SCOPE,
+            GMAIL_SETTINGS_BASIC_SCOPE,
+            "https://www.googleapis.com/auth/gmail.insert",
+            "https://www.googleapis.com/auth/gmail.settings.sharing",
+            "https://mail.google.com/",
+            "https://mail.google.com",
+        ],
+    )
+    def test_any_other_gmail_scope_is_overbroad(self, scope):
+        set_permissions({"gmail": "metadata"})
+        assert get_overbroad_token_scopes([GMAIL_METADATA_SCOPE, scope]) == [scope]
+
+    def test_broader_scopes_of_other_services_are_not_this_checks_concern(self):
+        set_permissions({"gmail": "metadata"})
+        assert get_overbroad_token_scopes([GMAIL_METADATA_SCOPE, DRIVE_SCOPE]) == []
+
+    def test_message_tells_the_user_to_reauthorise(self):
+        message = overbroad_token_message("owner@example.com", [GMAIL_READONLY_SCOPE])
+        assert "owner@example.com" in message
+        assert GMAIL_READONLY_SCOPE in message
+        assert "Re-authorise" in message

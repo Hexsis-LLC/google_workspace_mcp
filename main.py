@@ -276,6 +276,11 @@ SERVICE_MODULES = {
 }
 VALID_SERVICES = frozenset(SERVICE_MODULES)
 
+# Extra tool modules a service loads only at one permission level.
+PERMISSION_LEVEL_MODULES = {
+    ("gmail", "metadata"): "gmail.gmail_metadata_tools",
+}
+
 # Every icon is a double-width emoji with no variation selector, so the startup
 # service grid stays aligned across terminals.
 SERVICE_ICONS = {
@@ -405,6 +410,12 @@ def resolve_permissions_mode_selection(
     return tier_services, set(tier_tools)
 
 
+def _import_modules(*modules: str) -> None:
+    """Import each tool module in order, registering its tools."""
+    for module in modules:
+        import_module(module)
+
+
 def narrow_permissions_to_services(
     permissions: dict[str, str], services: list[str]
 ) -> dict[str, str]:
@@ -412,6 +423,31 @@ def narrow_permissions_to_services(
     return {
         service: permissions[service] for service in services if service in permissions
     }
+
+
+def report_overbroad_stored_tokens(ui) -> None:
+    """Startup check for gmail:metadata: flag stored tokens that will be refused."""
+    from auth.google_auth import find_overbroad_stored_tokens
+    from auth.permissions import is_gmail_metadata_only
+
+    if not is_gmail_metadata_only():
+        return
+    try:
+        refused = find_overbroad_stored_tokens()
+    except Exception as e:
+        ui.step("Stored token scope check failed", str(e), state="warn")
+        return
+    if not refused:
+        ui.step("Stored tokens are headers-only for Gmail")
+        return
+    for user_email, scopes in sorted(refused.items()):
+        ui.step(f"Stored token for {user_email} refused", state="fail")
+        ui.detail(f"broader than gmail.metadata: {', '.join(scopes)}")
+        add_startup_notice(
+            f"The stored token for {user_email} has Gmail access beyond "
+            "gmail.metadata and will not be used. Re-authorise that account "
+            "(the first Gmail tool call returns the link) to get a headers-only token."
+        )
 
 
 def _optional_field(name: str, *, path: bool = False) -> tuple[str, str, str]:
@@ -596,7 +632,8 @@ def main():
         help=(
             "Granular per-service permission levels. Format: service:level. "
             "Example: --permissions gmail:organize drive:readonly. "
-            "Gmail levels: readonly, organize, drafts, send, full (cumulative). "
+            "Gmail levels: readonly, organize, drafts, send, full (cumulative), "
+            "or metadata on its own for headers only (no bodies, no search). "
             "Other services: readonly, full. "
             "Join levels with '+' to grant only the scopes each named level adds "
             "(e.g. gmail:readonly+send). "
@@ -825,6 +862,11 @@ def main():
                 )
                 sys.exit(1)
         set_permissions(perms)
+        for (service, level), module in PERMISSION_LEVEL_MODULES.items():
+            if perms.get(service) == level:
+                tool_imports[service] = partial(
+                    _import_modules, SERVICE_MODULES[service], module
+                )
     elif args.tool_tier is not None:
         # Use tier-based tool selection, optionally filtered by services
         try:
@@ -998,6 +1040,9 @@ def main():
         else:
             skip_reason = "gcs backend"
         ui.step(f"Credentials directory check skipped ({skip_reason})", state="skip")
+
+    if perms and not is_stateless_mode() and not is_service_account_enabled():
+        report_overbroad_stored_tokens(ui)
 
     if (
         backend == "gcs"

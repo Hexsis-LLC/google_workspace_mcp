@@ -4,6 +4,10 @@ gmail:
     - get_gmail_message_content
     - get_gmail_messages_content_batch
     - send_gmail_message
+    # Registered only with --permissions gmail:metadata (headers-only Gmail)
+    - list_gmail_thread_headers
+    - get_gmail_thread_headers
+    - list_threads_awaiting_reply
 
   extended:
     - get_gmail_attachment_content

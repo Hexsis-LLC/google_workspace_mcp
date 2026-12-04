@@ -34,7 +34,11 @@ from auth.scopes import (
     has_required_scopes,
     set_read_only,
 )
-from auth.permissions import get_scopes_for_permission, set_permissions
+from auth.permissions import (
+    get_scopes_for_permission,
+    parse_permissions_arg,
+    set_permissions,
+)
 from gchat.chat_tools import (
     download_chat_attachment,
     get_messages,
@@ -266,6 +270,23 @@ class TestGranularPermissionsScopes:
         expected.update(get_scopes_for_permission("gmail", "send"))
         expected.update(get_scopes_for_permission("drive", "readonly"))
         assert set(scopes) == expected
+
+    def test_headers_only_gmail_with_readonly_calendar_and_drive(self):
+        """--permissions gmail:metadata calendar:readonly drive:readonly."""
+        set_permissions(
+            parse_permissions_arg(
+                ["gmail:metadata", "calendar:readonly", "drive:readonly"]
+            )
+        )
+
+        assert sorted(get_scopes_for_tools()) == [
+            "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/gmail.metadata",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/userinfo.profile",
+            "openid",
+        ]
 
     def test_permissions_mode_overrides_read_only_and_full_maps(self):
         set_read_only(True)
