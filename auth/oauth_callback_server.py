@@ -56,6 +56,8 @@ class MinimalOAuthServer:
         self._setup_callback_route()
         # Setup attachment serving route
         self._setup_attachment_route()
+        # Setup the allowed-files page for the per-file drive:file level
+        self._setup_picker_route()
 
     def _setup_callback_route(self):
         """Setup the OAuth callback route."""
@@ -63,6 +65,14 @@ class MinimalOAuthServer:
         @self.app.get("/oauth2callback")
         async def oauth_callback(request: Request):
             """Handle OAuth callback - same logic as in core/server.py"""
+            from gdrive.file_picker import is_picker_redirect
+
+            if is_picker_redirect(request.query_params):
+                # A file pick, not a sign-in: it never replaces the stored token.
+                from gdrive.file_picker_pages import handle_picker_callback
+
+                return await handle_picker_callback(request)
+
             code = request.query_params.get("code")
             error = request.query_params.get("error")
 
@@ -114,6 +124,16 @@ class MinimalOAuthServer:
                 error_message_detail = f"Error processing OAuth callback: {str(e)}"
                 logger.error(error_message_detail, exc_info=True)
                 return create_server_error_response(str(e))
+
+    def _setup_picker_route(self):
+        """Setup the allowed-files page (404 unless a per-file level is active)."""
+
+        async def picker(request: Request):
+            from gdrive.file_picker_pages import picker_page
+
+            return await picker_page(request)
+
+        self.app.add_route("/picker", picker, methods=["GET", "POST"])
 
     def _setup_attachment_route(self):
         """Setup the attachment serving route."""

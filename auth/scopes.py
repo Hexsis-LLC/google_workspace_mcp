@@ -24,6 +24,14 @@ CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+# Scope families that reach Drive, Docs and Sheets files the user never picked.
+# At the per-file ``drive:file`` / ``docs:file`` / ``sheets:file`` levels a token
+# may hold drive.file and nothing else from these families.
+_FILE_REACHING_SCOPE_ROOTS = (
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/spreadsheets",
+)
 
 # Google Docs scopes
 DOCS_READONLY_SCOPE = "https://www.googleapis.com/auth/documents.readonly"
@@ -154,6 +162,19 @@ def gmail_scopes_beyond_metadata(scopes) -> list[str]:
         and (
             scope.startswith(_GMAIL_SCOPE_PREFIX)
             or scope.rstrip("/") == _GMAIL_FULL_ACCESS_SCOPE
+        )
+    )
+
+
+def file_scopes_beyond_drive_file(scopes) -> list[str]:
+    """Return the Drive, Docs and Sheets scopes in *scopes* broader than drive.file."""
+    return sorted(
+        scope
+        for scope in set(scopes or [])
+        if scope != DRIVE_FILE_SCOPE
+        and any(
+            scope == root or scope.startswith(root + ".")
+            for root in _FILE_REACHING_SCOPE_ROOTS
         )
     )
 

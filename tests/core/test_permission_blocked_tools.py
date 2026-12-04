@@ -291,3 +291,121 @@ def test_server_started_with_the_headers_only_flags(tmp_path: Path):
     assert not {"manage_event", "create_drive_file", "update_drive_file"} & set(
         probe["listed"]
     )
+
+
+# --- The per-file levels: drive:file, docs:file, sheets:file ---------------------------
+
+PER_FILE_TOOLS = {
+    "open_file_picker",
+    "add_allowed_file",
+    "list_allowed_files",
+    "remove_allowed_file",
+    "read_allowed_file",
+    "create_allowed_file",
+    "update_allowed_file_content",
+    "create_allowed_doc",
+    "update_allowed_doc",
+    "create_allowed_sheet",
+    "read_allowed_sheet_values",
+    "update_allowed_sheet_values",
+}
+
+
+@pytest.mark.asyncio
+async def test_file_level_hides_a_drive_file_tool_that_skips_the_allowed_list():
+    """drive.file is granted, but only tools that check the list may use it."""
+    from auth.permissions import per_file_tool
+    from auth.scopes import DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE
+
+    server = _server_with(
+        read_allowed_file=[DRIVE_FILE_SCOPE],
+        create_drive_file=[DRIVE_FILE_SCOPE],
+        search_drive_files=[DRIVE_READONLY_SCOPE],
+    )
+    per_file_tool((await server.get_tool("read_allowed_file")).fn)
+    set_permissions({"drive": "file"})
+
+    assert filter_server_tools(server) == 2
+
+    assert await _tool_names(server) == {"read_allowed_file"}
+    assert get_permission_blocked_tools() == {
+        "create_drive_file": [],
+        "search_drive_files": [DRIVE_READONLY_SCOPE],
+    }
+    with pytest.raises(ToolError) as error:
+        await server.call_tool("create_drive_file", {})
+    assert "does not check the allowed-file list" in str(error.value)
+    assert "list_allowed_files" in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_regular_drive_file_tools_stay_at_the_full_level():
+    """The list check belongs to the file level, not to drive.file everywhere."""
+    from auth.scopes import DRIVE_FILE_SCOPE
+
+    server = _server_with(create_drive_file=[DRIVE_FILE_SCOPE])
+    set_permissions({"drive": "full"})
+
+    assert filter_server_tools(server) == 0
+    assert await _tool_names(server) == {"create_drive_file"}
+
+
+def test_server_started_with_the_per_file_flags(tmp_path: Path):
+    """Run the real startup path with Kazi's command and inspect the result."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("WORKSPACE_MCP_", "MCP_", "GOOGLE_", "USER_GOOGLE_"))
+    }
+    env.update(
+        HOME=str(tmp_path),
+        WORKSPACE_MCP_CREDENTIALS_DIR=str(tmp_path / "credentials"),
+        MCP_ENABLE_OAUTH21="false",
+        WORKSPACE_MCP_STATELESS_MODE="false",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _STARTUP_PROBE,
+            "--permissions",
+            "gmail:metadata",
+            "calendar:readonly",
+            "drive:file",
+            "docs:file",
+            "sheets:file",
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    probe = json.loads(result.stdout.rsplit("PROBE", 1)[1])
+
+    # Exactly gmail.metadata, calendar.readonly, drive.file and the identity
+    # scopes: no drive, drive.readonly, documents or spreadsheets scope.
+    assert probe["scopes"] == [
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/gmail.metadata",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "openid",
+    ]
+
+    assert PER_FILE_TOOLS <= set(probe["listed"])
+    # The regular Drive, Docs and Sheets tools were never loaded.
+    for name in (
+        "search_drive_files",
+        "get_drive_file_content",
+        "create_drive_file",
+        "update_drive_file",
+        "get_doc_content",
+        "modify_doc_text",
+        "read_sheet_values",
+        "modify_sheet_values",
+    ):
+        assert name not in probe["registered"], name
+    assert all(probe["refusals"].values())

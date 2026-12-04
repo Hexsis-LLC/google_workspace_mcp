@@ -5,6 +5,7 @@ import hashlib
 import jwt
 import logging
 import os
+import sys
 import time
 import webbrowser
 
@@ -23,7 +24,11 @@ from googleapiclient.errors import HttpError
 from googleapiclient.schema import Schemas
 import httplib2
 import google_auth_httplib2
-from auth.permissions import get_overbroad_token_scopes, overbroad_token_message
+from auth.permissions import (
+    get_overbroad_token_scopes,
+    overbroad_grant_message,
+    overbroad_token_message,
+)
 from auth.scopes import SCOPES, get_current_scopes, has_required_scopes  # noqa
 from auth.client_secrets import get_client_secrets_path, load_client_secrets_file
 from auth.oauth21_session_store import get_oauth21_session_store
@@ -164,7 +169,8 @@ def build_google_service(
     """Build a discovery client on a pooled, timeout-bounded connection.
 
     Every auth path builds its client here, so this is the last line of defence
-    for ``gmail:metadata``: a token with a broader Gmail scope is never used.
+    for ``gmail:metadata`` and the per-file ``file`` levels: a token with a
+    broader Gmail or Drive scope is never used.
     """
     overbroad = get_overbroad_token_scopes(getattr(credentials, "scopes", None))
     if overbroad:
@@ -239,7 +245,7 @@ def _find_any_credentials(
 def _is_overbroad_token(
     credentials: Optional[Credentials], user_email: Optional[str]
 ) -> bool:
-    """Log and report a token ``gmail:metadata`` forbids using."""
+    """Log and report a token a restricting permission level forbids using."""
     if credentials is None:
         return False
     overbroad = get_overbroad_token_scopes(credentials.scopes)
@@ -460,6 +466,28 @@ def create_oauth_flow(
     return flow
 
 
+def _has_local_display() -> bool:
+    """Check whether this machine can show a browser window.
+
+    On a Unix server with no display, ``webbrowser.open`` either fails or starts
+    a text browser on the process's own stdin/stdout, which in stdio mode is the
+    MCP channel. macOS and Windows always have a display to open on.
+    """
+    if sys.platform == "darwin" or sys.platform.startswith("win"):
+        return True
+    return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+
+
+def _headless_sign_in_hint(redirect_uri: str) -> str:
+    """Tell the user how to finish a sign-in started on another device."""
+    return (
+        "   Signing in from a different device than the one running this server? "
+        "Open the URL there. After you approve, your browser is sent to an "
+        f"address starting with {redirect_uri} that may fail to load. Copy that "
+        "whole address and pass it to the `complete_google_auth` tool."
+    )
+
+
 def _is_pkce_verifier_not_needed_error(error: Exception) -> bool:
     """Detect Google's legacy desktop-client response when PKCE is unnecessary."""
     message = str(error).lower()
@@ -659,7 +687,9 @@ async def start_auth_flow(
 
         browser_opened = False
         should_open_browser = (
-            get_transport_mode() == "stdio" and not is_oauth21_enabled()
+            get_transport_mode() == "stdio"
+            and not is_oauth21_enabled()
+            and _has_local_display()
         )
         if should_open_browser:
             # Only legacy stdio runs on the user's workstation. HTTP/OAuth 2.1
@@ -721,6 +751,8 @@ async def start_auth_flow(
                 f"1. Open this URL in your browser to authorize {service_name} access using all required permissions:",
                 f"   Authorization URL: {auth_url}",
             ]
+        if not is_oauth21_enabled():
+            message_lines.append(_headless_sign_in_hint(redirect_uri))
         session_info_for_llm = ""
 
         if not initial_email_provided:
@@ -904,15 +936,11 @@ async def handle_auth_callback(
                 quota_project_id=getattr(credentials, "quota_project_id", None),
             )
 
-        # Under gmail:metadata, Google must have issued a headers-only token.
+        # Under gmail:metadata or a per-file level, Google must have issued a
+        # token limited to that level.
         overbroad = get_overbroad_token_scopes(credentials.scopes)
         if overbroad:
-            raise GoogleAuthenticationError(
-                "Google granted Gmail access beyond gmail.metadata "
-                f"({', '.join(overbroad)}), so the token was discarded. This "
-                "server runs with --permissions gmail:metadata and only accepts a "
-                "headers-only token; restart the authorisation."
-            )
+            raise GoogleAuthenticationError(overbroad_grant_message(overbroad))
 
         # Get user info to determine user_id (using email here)
         user_info = await asyncio.to_thread(get_user_info, credentials)
@@ -1265,8 +1293,9 @@ def get_credentials(
         f"[get_credentials] Credentials found. Scopes: {credentials.scopes}, Valid: {credentials.valid}, Expired: {credentials.expired}"
     )
 
-    # Under gmail:metadata a broader token is refused outright, before it is
-    # refreshed or used; returning None sends the caller to re-authorisation.
+    # Under gmail:metadata or a per-file level a broader token is refused
+    # outright, before it is refreshed or used; returning None sends the caller
+    # to re-authorisation.
     if _is_overbroad_token(credentials, user_google_email):
         return None
 
@@ -1458,9 +1487,10 @@ def _stored_token_refusal_message(user_google_email: str) -> Optional[str]:
 
 
 def find_overbroad_stored_tokens() -> Dict[str, List[str]]:
-    """Map each stored user whose token ``gmail:metadata`` refuses to its extra scopes.
+    """Map each stored user whose token is refused to its extra scopes.
 
-    Empty unless Gmail runs at ``metadata``. Used for the startup check.
+    Empty unless Gmail runs at ``metadata`` or Drive at ``file``. Used for the
+    startup check.
     """
     refused: Dict[str, List[str]] = {}
     store = get_credential_store()

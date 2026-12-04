@@ -458,3 +458,159 @@ class TestOverbroadTokenScopes:
         assert "owner@example.com" in message
         assert GMAIL_READONLY_SCOPE in message
         assert "Re-authorise" in message
+
+
+class TestFileLevels:
+    """drive:file, docs:file and sheets:file request drive.file and nothing broader."""
+
+    FILE_SERVICES = ["drive", "docs", "sheets"]
+
+    @pytest.fixture(autouse=True)
+    def _reset(self):
+        set_permissions(None)
+        yield
+        set_permissions(None)
+
+    @pytest.mark.parametrize("service", FILE_SERVICES)
+    def test_file_is_the_lowest_level(self, service):
+        assert get_valid_levels(service) == ["file", "readonly", "full"]
+
+    @pytest.mark.parametrize("service", FILE_SERVICES)
+    def test_file_maps_to_drive_file_only(self, service):
+        assert get_scopes_for_permission(service, "file") == [DRIVE_FILE_SCOPE]
+
+    @pytest.mark.parametrize("service", FILE_SERVICES)
+    def test_readonly_does_not_inherit_drive_file(self, service):
+        assert DRIVE_FILE_SCOPE not in get_scopes_for_permission(service, "readonly")
+
+    def test_existing_drive_levels_are_unchanged(self):
+        assert get_scopes_for_permission("drive", "readonly") == [DRIVE_READONLY_SCOPE]
+        assert set(get_scopes_for_permission("drive", "full")) == {
+            DRIVE_READONLY_SCOPE,
+            DRIVE_SCOPE,
+            DRIVE_FILE_SCOPE,
+        }
+
+    def test_the_documented_command_requests_exactly_the_per_file_scopes(self):
+        set_permissions(
+            parse_permissions_arg(
+                [
+                    "gmail:metadata",
+                    "calendar:readonly",
+                    "drive:file",
+                    "docs:file",
+                    "sheets:file",
+                ]
+            )
+        )
+
+        assert get_allowed_scopes_set() == {
+            GMAIL_METADATA_SCOPE,
+            CALENDAR_READONLY_SCOPE,
+            DRIVE_FILE_SCOPE,
+        }
+
+    @pytest.mark.parametrize(
+        "entry", ["drive:file+readonly", "docs:file+full", "sheets:readonly+file"]
+    )
+    def test_file_cannot_be_joined_with_another_level(self, entry):
+        with pytest.raises(ValueError, match="standalone level"):
+            parse_permissions_arg([entry])
+
+    @pytest.mark.parametrize("service", ["docs", "sheets"])
+    def test_docs_and_sheets_file_levels_need_drive_file(self, service):
+        with pytest.raises(ValueError, match="needs 'drive:file'"):
+            parse_permissions_arg([f"{service}:file"])
+        with pytest.raises(ValueError, match="needs 'drive:file'"):
+            parse_permissions_arg([f"{service}:file", "drive:readonly"])
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            "docs:readonly",
+            "docs:full",
+            "sheets:readonly",
+            "sheets:full",
+            "appscript:readonly",
+        ],
+    )
+    def test_file_level_rejects_a_level_that_reaches_unpicked_files(self, other):
+        with pytest.raises(ValueError, match="cannot be combined with 'drive:file'"):
+            parse_permissions_arg(["drive:file", other])
+
+    def test_file_level_combines_with_services_that_do_not_touch_drive(self):
+        parsed = parse_permissions_arg(
+            ["drive:file", "gmail:readonly", "calendar:full", "tasks:manage"]
+        )
+
+        assert parsed["drive"] == "file"
+
+    def test_broader_levels_are_not_validated_as_file_levels(self):
+        assert parse_permissions_arg(["drive:readonly", "sheets:full"])
+
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            DRIVE_SCOPE,
+            DRIVE_READONLY_SCOPE,
+            "https://www.googleapis.com/auth/drive.metadata.readonly",
+            "https://www.googleapis.com/auth/documents",
+            "https://www.googleapis.com/auth/documents.readonly",
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+        ],
+    )
+    def test_a_token_with_a_broader_file_scope_is_overbroad(self, scope):
+        set_permissions({"drive": "file"})
+
+        assert get_overbroad_token_scopes([DRIVE_FILE_SCOPE, scope, "openid"]) == [
+            scope
+        ]
+
+    def test_a_per_file_token_is_not_overbroad(self):
+        set_permissions({"drive": "file", "calendar": "readonly"})
+
+        assert (
+            get_overbroad_token_scopes(
+                [DRIVE_FILE_SCOPE, CALENDAR_READONLY_SCOPE, "openid"]
+            )
+            == []
+        )
+
+    def test_the_same_token_is_fine_at_other_drive_levels(self):
+        set_permissions({"drive": "readonly"})
+
+        assert get_overbroad_token_scopes([DRIVE_READONLY_SCOPE, DRIVE_SCOPE]) == []
+
+    def test_gmail_and_file_limits_are_checked_together(self):
+        set_permissions({"gmail": "metadata", "drive": "file"})
+
+        overbroad = get_overbroad_token_scopes(
+            [GMAIL_READONLY_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE]
+        )
+
+        assert overbroad == [DRIVE_READONLY_SCOPE, GMAIL_READONLY_SCOPE]
+        message = overbroad_token_message("owner@example.com", overbroad)
+        assert "gmail:metadata (headers only)" in message
+        assert "drive:file (picked files only)" in message
+        assert "Re-authorise" in message
+
+    def test_refusal_message_names_the_file_level(self):
+        message = overbroad_token_message("owner@example.com", [DRIVE_READONLY_SCOPE])
+
+        assert message.startswith(
+            "Refusing the stored Google token for owner@example.com"
+        )
+        assert "drive:file (picked files only)" in message
+        assert "gmail:metadata" not in message
+        assert "limited to drive.file" in message
+
+    def test_hidden_tool_message_points_at_the_allowed_list(self):
+        set_permissions({"drive": "file"})
+
+        message = permission_denied_message(
+            "search_drive_files", [DRIVE_READONLY_SCOPE]
+        )
+
+        assert "drive:file" in message
+        assert "list_allowed_files" in message and "open_file_picker" in message

@@ -10,6 +10,7 @@ Usage:
 
 Gmail levels: metadata, readonly, organize, drafts, send, full
 Tasks levels: readonly, manage, full
+Drive, Docs and Sheets levels: file, readonly, full
 Other services: readonly, full (extensible by adding entries to SERVICE_PERMISSION_LEVELS)
 
 Joining levels with ``+`` (``gmail:readonly+send``) grants only the scopes each
@@ -18,6 +19,11 @@ named level adds, without the levels in between.
 ``gmail:metadata`` is a standalone level (see STANDALONE_LEVELS): it requests
 only the gmail.metadata scope, the levels above it do not inherit that scope, and
 it cannot be joined with ``+``.
+
+``drive:file``, ``docs:file`` and ``sheets:file`` are standalone too. Each
+requests only the per-file drive.file scope, so Google limits the token to files
+the user picked or the app created. They cannot be mixed with a level that
+requests a broader Drive, Docs or Sheets scope (see validate_file_levels).
 """
 
 import logging
@@ -65,6 +71,7 @@ from auth.scopes import (
     SCRIPT_METRICS_SCOPE,
     SCRIPT_EXTERNAL_REQUEST_SCOPE,
     SCRIPT_SCRIPTAPP_SCOPE,
+    file_scopes_beyond_drive_file,
     gmail_scopes_beyond_metadata,
 )
 
@@ -83,6 +90,7 @@ SERVICE_PERMISSION_LEVELS: Dict[str, List[Tuple[str, List[str]]]] = {
         ("full", [GMAIL_SETTINGS_BASIC_SCOPE]),
     ],
     "drive": [
+        ("file", [DRIVE_FILE_SCOPE]),
         ("readonly", [DRIVE_READONLY_SCOPE]),
         ("full", [DRIVE_SCOPE, DRIVE_FILE_SCOPE]),
     ],
@@ -91,10 +99,12 @@ SERVICE_PERMISSION_LEVELS: Dict[str, List[Tuple[str, List[str]]]] = {
         ("full", [CALENDAR_SCOPE, CALENDAR_EVENTS_SCOPE]),
     ],
     "docs": [
+        ("file", [DRIVE_FILE_SCOPE]),
         ("readonly", [DOCS_READONLY_SCOPE, DRIVE_READONLY_SCOPE]),
         ("full", [DOCS_WRITE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE]),
     ],
     "sheets": [
+        ("file", [DRIVE_FILE_SCOPE]),
         ("readonly", [SHEETS_READONLY_SCOPE, DRIVE_READONLY_SCOPE]),
         ("full", [SHEETS_WRITE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE]),
     ],
@@ -160,9 +170,14 @@ SERVICE_PERMISSION_LEVELS: Dict[str, List[Tuple[str, List[str]]]] = {
 # Levels that stand apart from the cumulative ladder: their scopes are requested
 # only when the level itself is named, never inherited by the levels above, and
 # they cannot be joined with ``+``. gmail.metadata restricts rather than adds, so
-# a token must hold it alone for Google to enforce "headers only".
+# a token must hold it alone for Google to enforce "headers only". drive.file is
+# the same for files: Google enforces "picked files only" while no broader Drive,
+# Docs or Sheets scope sits beside it.
+FILE_LEVEL = "file"
+FILE_LEVEL_SERVICES: Tuple[str, ...] = ("drive", "docs", "sheets")
 STANDALONE_LEVELS: Dict[str, FrozenSet[str]] = {
     "gmail": frozenset({"metadata"}),
+    **{service: frozenset({FILE_LEVEL}) for service in FILE_LEVEL_SERVICES},
 }
 
 # Actions denied at specific permission levels.
@@ -326,10 +341,15 @@ def permission_denied_message(tool_name: str, denied_scopes: Iterable[str]) -> s
     levels = " ".join(
         f"{service}:{level}" for service, level in sorted((_PERMISSIONS or {}).items())
     )
+    denied = sorted(denied_scopes)
+    reason = (
+        f"it needs {', '.join(denied)}, which the server does not request."
+        if denied
+        else "it does not check the allowed-file list."
+    )
     message = (
         f"Tool '{tool_name}' is disabled by this server's permission levels "
-        f"({levels}): it needs {', '.join(sorted(denied_scopes))}, which the server "
-        f"does not request."
+        f"({levels}): {reason}"
     )
     if is_gmail_metadata_only():
         message += (
@@ -337,6 +357,12 @@ def permission_denied_message(tool_name: str, denied_scopes: Iterable[str]) -> s
             "attachments, search queries, sending, drafts, labels and filters are "
             "unavailable. Use list_gmail_thread_headers, get_gmail_thread_headers "
             "or list_threads_awaiting_reply instead."
+        )
+    if is_drive_file_only():
+        message += (
+            " Drive, Docs and Sheets run at the per-file 'file' level: only files "
+            "on the allowed list can be opened. Use list_allowed_files to see "
+            "them and open_file_picker to add more."
         )
     return message
 
@@ -346,28 +372,138 @@ def is_gmail_metadata_only() -> bool:
     return _PERMISSIONS is not None and _PERMISSIONS.get("gmail") == "metadata"
 
 
-def get_overbroad_token_scopes(token_scopes: Optional[Iterable[str]]) -> List[str]:
-    """Return a token's Gmail scopes that exceed the ``gmail:metadata`` level.
+def is_drive_file_only() -> bool:
+    """Check whether Drive, Docs or Sheets runs at the per-file ``file`` level."""
+    return _PERMISSIONS is not None and any(
+        _PERMISSIONS.get(service) == FILE_LEVEL for service in FILE_LEVEL_SERVICES
+    )
 
-    Empty unless Gmail runs at ``metadata``. Any other Gmail scope on the token
-    means Google would not enforce "headers only", so the token must not be used.
+
+def has_restricted_token_levels() -> bool:
+    """Check whether any active level limits which scopes a token may carry."""
+    return is_gmail_metadata_only() or is_drive_file_only()
+
+
+def get_overbroad_token_scopes(token_scopes: Optional[Iterable[str]]) -> List[str]:
+    """Return a token's scopes that exceed a restricting permission level.
+
+    ``gmail:metadata`` forbids every other Gmail scope, and the ``file`` levels
+    forbid every Drive, Docs and Sheets scope but drive.file. A token carrying
+    one would not be held to "headers only" or "picked files only" by Google, so
+    it must not be used. Empty when no such level is active.
     """
-    if not is_gmail_metadata_only():
-        return []
-    return gmail_scopes_beyond_metadata(token_scopes)
+    overbroad: List[str] = []
+    if is_gmail_metadata_only():
+        overbroad.extend(gmail_scopes_beyond_metadata(token_scopes))
+    if is_drive_file_only():
+        overbroad.extend(file_scopes_beyond_drive_file(token_scopes))
+    return sorted(overbroad)
+
+
+def _restricting_levels(overbroad_scopes: Iterable[str]) -> List[Tuple[str, str, str]]:
+    """Name the levels *overbroad_scopes* break: (flag, what it means, its scope)."""
+    scopes = list(overbroad_scopes)
+    levels = []
+    if gmail_scopes_beyond_metadata(scopes):
+        levels.append(("gmail:metadata", "headers only", "gmail.metadata"))
+    if file_scopes_beyond_drive_file(scopes):
+        levels.append(("drive:file", "picked files only", "drive.file"))
+    return levels
+
+
+def overbroad_grant_message(overbroad_scopes: Iterable[str]) -> str:
+    """Explain why a token Google just issued was discarded."""
+    scopes = sorted(overbroad_scopes)
+    levels = _restricting_levels(scopes)
+    services = " and ".join(
+        "Gmail" if flag == "gmail:metadata" else "Drive" for flag, _, _ in levels
+    )
+    return (
+        f"Google granted {services} access beyond "
+        f"{' and '.join(scope for _, _, scope in levels)} ({', '.join(scopes)}), so "
+        f"the token was discarded. This server runs with --permissions "
+        f"{' '.join(flag for flag, _, _ in levels)} and only accepts a token "
+        f"limited to that; restart the authorisation."
+    )
 
 
 def overbroad_token_message(
     user_email: Optional[str], overbroad_scopes: Iterable[str]
 ) -> str:
     """Tell the user a stored token was refused and how to replace it."""
+    scopes = sorted(overbroad_scopes)
+    levels = _restricting_levels(scopes)
     account = f" for {user_email}" if user_email else ""
     return (
         f"Refusing the stored Google token{account}: this server runs with "
-        f"--permissions gmail:metadata (headers only), but the token also carries "
-        f"{', '.join(sorted(overbroad_scopes))}. Re-authorise so a token limited "
-        f"to gmail.metadata is issued; the broader token will not be used."
+        f"--permissions "
+        f"{' and '.join(f'{flag} ({meaning})' for flag, meaning, _ in levels)}, but "
+        f"the token also carries {', '.join(scopes)}. Re-authorise so a token "
+        f"limited to {' and '.join(scope for _, _, scope in levels)} is issued; "
+        f"the broader token will not be used."
     )
+
+
+def per_file_tool(func):
+    """Mark a tool as safe at the per-file levels.
+
+    A tool carrying this mark checks the allowed-file list before it touches a
+    file. At those levels every other tool that works through drive.file is
+    removed (see ``file_level_blocks``), so none can open a file the list does
+    not allow.
+    """
+    func._enforces_file_allowlist = True
+    return func
+
+
+def file_level_blocks(tool_function, required_scopes: Iterable[str]) -> bool:
+    """Check whether the per-file levels must hide *tool_function*.
+
+    True for a tool that needs drive.file but does not check the allowed-file
+    list, such as the regular Drive create and update tools.
+    """
+    return (
+        is_drive_file_only()
+        and DRIVE_FILE_SCOPE in set(required_scopes or [])
+        and not getattr(tool_function, "_enforces_file_allowlist", False)
+    )
+
+
+def validate_file_levels(permissions: Dict[str, str]) -> None:
+    """Reject permission sets that would defeat the per-file ``file`` levels.
+
+    ``docs:file`` and ``sheets:file`` need ``drive:file``, which carries the
+    allowed-file list and the picker. No other configured level may request a
+    broader Drive, Docs or Sheets scope: one such scope on the token and Google
+    no longer limits it to picked files.
+    """
+    at_file_level = [
+        service
+        for service in FILE_LEVEL_SERVICES
+        if permissions.get(service) == FILE_LEVEL
+    ]
+    if not at_file_level:
+        return
+    if "drive" not in at_file_level:
+        raise ValueError(
+            f"'{at_file_level[0]}:file' needs 'drive:file' as well: the allowed-file "
+            f"list and the file picker belong to it."
+        )
+    for service, level in permissions.items():
+        broader = file_scopes_beyond_drive_file(
+            get_scopes_for_permission(service, level)
+        )
+        if broader:
+            remedy = (
+                f"Use '{service}:file' or drop '{service}'."
+                if service in FILE_LEVEL_SERVICES
+                else f"Drop '{service}' or use a broader Drive level."
+            )
+            raise ValueError(
+                f"'{service}:{level}' cannot be combined with 'drive:file': it "
+                f"requests {', '.join(broader)}, which reaches files that were "
+                f"never picked. {remedy}"
+            )
 
 
 def get_valid_levels(service: str) -> List[str]:
@@ -418,4 +554,5 @@ def parse_permissions_arg(permissions_list: List[str]) -> Dict[str, str]:
             if len(parts) > 1 and part in STANDALONE_LEVELS.get(service, ()):
                 raise ValueError(_standalone_union_error(service, part))
         result[service] = level
+    validate_file_levels(result)
     return result

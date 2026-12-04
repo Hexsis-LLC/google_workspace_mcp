@@ -16,7 +16,10 @@ import gcalendar.calendar_tools  # noqa: F401
 import gchat.chat_tools  # noqa: F401
 import gcontacts.contacts_tools  # noqa: F401
 import gdocs.docs_tools  # noqa: F401
+import gdrive.docs_file_tools  # noqa: F401
+import gdrive.drive_file_tools  # noqa: F401
 import gdrive.drive_tools  # noqa: F401
+import gdrive.sheets_file_tools  # noqa: F401
 import gforms.forms_tools  # noqa: F401
 import gmail.gmail_metadata_tools  # noqa: F401
 import gmail.gmail_tools  # noqa: F401
