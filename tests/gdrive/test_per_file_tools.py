@@ -4,6 +4,7 @@ Google is ``FakeGoogle``; no live calls. A test fails if a tool reaches Google
 for a file the allowed list does not permit.
 """
 
+import hashlib
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -24,6 +25,7 @@ from gdrive.drive_file_tools import (
     read_allowed_file,
     remove_allowed_file,
     update_allowed_file_content,
+    upload_allowed_file,
 )
 from gdrive.file_allowlist import FileNotAllowedError, get_file_allowlist
 from gdrive.sheets_file_tools import (
@@ -51,6 +53,7 @@ remove_file = unwrap(remove_allowed_file)
 read_file = unwrap(read_allowed_file)
 create_file = unwrap(create_allowed_file)
 update_file = unwrap(update_allowed_file_content)
+upload_file = unwrap(upload_allowed_file)
 create_doc = unwrap(create_allowed_doc)
 update_doc = unwrap(update_allowed_doc)
 create_sheet = unwrap(create_allowed_sheet)
@@ -558,6 +561,174 @@ async def test_create_file_refuses_google_formats(google):
     with pytest.raises(UserInputError, match="create_allowed_doc"):
         await create_file(
             google, OWNER, "x", "y", "application/vnd.google-apps.document"
+        )
+
+    assert google.calls == []
+
+
+# --- upload_allowed_file -------------------------------------------------------------
+
+EVIDENCE_FOLDER = "1eaJ5DIX_prBkna9S0sPfkvJ1zHBfibrK"
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+
+
+@pytest.fixture
+def evidence_dir(monkeypatch, tmp_path):
+    """A local directory uploads may read from, outside the credentials dir."""
+    # Local file reads refuse anything under the credentials directory.
+    monkeypatch.setenv("WORKSPACE_MCP_CREDENTIALS_DIR", str(tmp_path / "creds"))
+    local = tmp_path / "evidence"
+    local.mkdir()
+    monkeypatch.setenv("ALLOWED_FILE_DIRS", str(local))
+    monkeypatch.setenv(
+        drive_tools.UPLOAD_FOLDERS_ENV, f" other-folder , {EVIDENCE_FOLDER} "
+    )
+    monkeypatch.delenv(drive_tools.UPLOAD_MAX_BYTES_ENV, raising=False)
+    return local
+
+
+@pytest.mark.asyncio
+async def test_upload_puts_the_bytes_in_the_folder_and_allows_the_file(
+    google, evidence_dir
+):
+    local = evidence_dir / "screenshot.png"
+    local.write_bytes(PNG_BYTES)
+
+    text = await upload_file(google, OWNER, str(local), EVIDENCE_FOLDER)
+
+    (request,) = google.create_requests
+    assert request["body"] == {
+        "name": "screenshot.png",
+        "mimeType": "image/png",
+        "parents": [EVIDENCE_FOLDER],
+    }
+    assert request["supportsAllDrives"] is True
+    assert "md5Checksum" in request["fields"] and "size" in request["fields"]
+    assert google.calls[-1] == ("files.create", "screenshot.png", PNG_BYTES)
+
+    (entry,) = get_file_allowlist().list(OWNER)
+    assert (entry.name, entry.access, entry.type) == (
+        "screenshot.png",
+        "write",
+        "image/png",
+    )
+    md5 = hashlib.md5(PNG_BYTES).hexdigest()
+    assert entry.id in text and entry.link in text
+    assert f"Size: {len(PNG_BYTES)} bytes" in text
+    assert f"md5Checksum: {md5} (local: {md5})" in text
+    assert "match the local file" in text
+
+
+@pytest.mark.asyncio
+async def test_upload_uses_the_given_name_and_type(google, evidence_dir):
+    local = evidence_dir / "export"
+    local.write_bytes(b"a,b\n1,2\n")
+
+    await upload_file(
+        google, OWNER, str(local), EVIDENCE_FOLDER, "Q3 export.csv", "text/csv"
+    )
+
+    (request,) = google.create_requests
+    assert request["body"]["name"] == "Q3 export.csv"
+    assert request["body"]["mimeType"] == "text/csv"
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_a_folder_that_is_not_approved(google, evidence_dir):
+    local = evidence_dir / "report.pdf"
+    local.write_bytes(b"%PDF-1.7")
+
+    with pytest.raises(UserInputError, match="not approved for uploads"):
+        await upload_file(google, OWNER, str(local), FOLDER_ID)
+
+    assert google.calls == []
+    assert get_file_allowlist().list(OWNER) == []
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_when_no_folders_are_approved(
+    google, evidence_dir, monkeypatch
+):
+    monkeypatch.setenv(drive_tools.UPLOAD_FOLDERS_ENV, " , ")
+    local = evidence_dir / "report.pdf"
+    local.write_bytes(b"%PDF-1.7")
+
+    with pytest.raises(UserInputError, match="no folders are approved"):
+        await upload_file(google, OWNER, str(local), EVIDENCE_FOLDER)
+
+    assert google.calls == []
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_a_missing_file(google, evidence_dir):
+    with pytest.raises(UserInputError, match="not found"):
+        await upload_file(
+            google, OWNER, str(evidence_dir / "gone.png"), EVIDENCE_FOLDER
+        )
+
+    assert google.calls == []
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_a_directory(google, evidence_dir):
+    (evidence_dir / "sub").mkdir()
+
+    with pytest.raises(UserInputError, match="not a regular file"):
+        await upload_file(google, OWNER, str(evidence_dir / "sub"), EVIDENCE_FOLDER)
+
+    assert google.calls == []
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_a_symlink_that_leads_out_of_the_allowed_dirs(
+    google, evidence_dir, tmp_path
+):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    link = evidence_dir / "innocent.png"
+    link.symlink_to(outside)
+
+    with pytest.raises(UserInputError, match="outside permitted directories"):
+        await upload_file(google, OWNER, str(link), EVIDENCE_FOLDER)
+
+    assert google.calls == []
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_a_file_over_the_size_limit(
+    google, evidence_dir, monkeypatch
+):
+    monkeypatch.setenv(drive_tools.UPLOAD_MAX_BYTES_ENV, "1024")
+    local = evidence_dir / "big.png"
+    local.write_bytes(b"x" * 1025)
+
+    with pytest.raises(UserInputError, match="over the upload limit of 1,024"):
+        await upload_file(google, OWNER, str(local), EVIDENCE_FOLDER)
+
+    assert google.calls == []
+
+
+def test_upload_size_limit_defaults_to_25_mib(monkeypatch):
+    monkeypatch.delenv(drive_tools.UPLOAD_MAX_BYTES_ENV, raising=False)
+    assert drive_tools.get_upload_max_bytes() == 25 * 1024 * 1024
+    monkeypatch.setenv(drive_tools.UPLOAD_MAX_BYTES_ENV, "zero")
+    with pytest.raises(UserInputError, match="positive integer"):
+        drive_tools.get_upload_max_bytes()
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_google_formats(google, evidence_dir):
+    local = evidence_dir / "notes.txt"
+    local.write_text("hello")
+
+    with pytest.raises(UserInputError, match="create_allowed_doc"):
+        await upload_file(
+            google,
+            OWNER,
+            str(local),
+            EVIDENCE_FOLDER,
+            None,
+            "application/vnd.google-apps.document",
         )
 
     assert google.calls == []

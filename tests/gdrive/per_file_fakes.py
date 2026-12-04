@@ -1,5 +1,6 @@
 """Test doubles for the per-file (drive:file) tools. No live Google calls."""
 
+import hashlib
 import json
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
@@ -76,6 +77,7 @@ class FakeGoogle:
         self.replace_occurrences = 2
         self.sheet_values = [["Name", "Total"], ["Ada", 42]]
         self._created = 0
+        self.create_requests: List[Dict[str, Any]] = []
         # auth.google_auth.recycling returns this connection to its pool.
         self._http = SimpleNamespace(http=object())
 
@@ -113,7 +115,13 @@ class FakeGoogle:
                 "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
             }
             self.calls.append(("files.create", body["name"], content))
-            return dict(self.granted[file_id])
+            self.create_requests.append({"body": body, **kwargs})
+            return {
+                **self.granted[file_id],
+                "size": str(len(content)),
+                "md5Checksum": hashlib.md5(content).hexdigest(),
+                "parents": body.get("parents", []),
+            }
 
         return _Request(run)
 

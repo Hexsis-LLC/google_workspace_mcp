@@ -131,6 +131,7 @@ For parameters: [references/drive.md](references/drive.md)
 | Read an allowed file (Docs as text, Sheets as CSV) | `read_allowed_file` |
 | Create a plain file | `create_allowed_file` |
 | Upload a new version of a plain file | `update_allowed_file_content` |
+| Upload a local file (screenshot, PDF, CSV) into an approved folder | `upload_allowed_file` |
 | Create a Google Doc | `create_allowed_doc` |
 | Append or replace text in a Google Doc | `update_allowed_doc` |
 | Create a Google Sheet | `create_allowed_sheet` |
