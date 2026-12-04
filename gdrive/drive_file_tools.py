@@ -12,8 +12,11 @@ that is not listed is refused, and a file listed as ``read`` cannot be changed.
 """
 
 import asyncio
+import hashlib
 import io
 import logging
+import mimetypes
+import os
 import re
 from typing import Optional
 
@@ -32,12 +35,14 @@ from core.file_limits import (
 )
 from core.server import server
 from core.utils import (
+    NotARegularFileError,
     UserInputError,
     extract_office_xml_text,
     extract_pdf_text,
     handle_http_errors,
+    open_validated_file,
 )
-from gdrive.drive_helpers import _download_file_bytes
+from gdrive.drive_helpers import UPLOAD_CHUNK_SIZE_BYTES, _download_file_bytes
 from gdrive.file_access import execute_for
 from gdrive.file_allowlist import (
     ACCESS_READ,
@@ -71,6 +76,13 @@ EXPORT_MIME_TYPES = {
     "application/vnd.google-apps.presentation": "text/plain",
 }
 _FILE_FIELDS = "id,name,mimeType,webViewLink"
+_UPLOAD_FIELDS = "id,name,mimeType,webViewLink,size,md5Checksum,parents"
+
+# upload_allowed_file only writes into folders the operator lists here. The
+# model cannot change this list: it is read from the environment on each call.
+UPLOAD_FOLDERS_ENV = "WORKSPACE_MCP_UPLOAD_FOLDER_IDS"
+UPLOAD_MAX_BYTES_ENV = "WORKSPACE_MCP_UPLOAD_MAX_BYTES"
+DEFAULT_UPLOAD_MAX_BYTES = 25 * 1024 * 1024  # 25 MiB
 
 _READ_ONLY = ToolAnnotations(
     readOnlyHint=True,
@@ -499,4 +511,170 @@ async def update_allowed_file_content(
         f'Uploaded a new version of "{updated.get("name", entry.name)}" '
         f"(ID: {entry.id}, {len(content):,} characters).\n"
         f"Link: {updated.get('webViewLink', entry.link)}"
+    )
+
+
+def get_upload_folder_ids() -> list[str]:
+    """The folder IDs upload_allowed_file may write into, from the environment."""
+    raw = os.getenv(UPLOAD_FOLDERS_ENV, "")
+    return list(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+
+
+def get_upload_max_bytes() -> int:
+    """The largest local file upload_allowed_file sends, in bytes."""
+    raw = os.getenv(UPLOAD_MAX_BYTES_ENV, "").strip()
+    if not raw:
+        return DEFAULT_UPLOAD_MAX_BYTES
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        raise UserInputError(
+            f"Invalid {UPLOAD_MAX_BYTES_ENV}={raw!r}; expected a positive integer "
+            f"byte count. The server operator must fix it."
+        )
+    return value
+
+
+def _read_upload_source(local_path: str, max_bytes: int) -> tuple[bytes, str]:
+    """Read a local file for upload under the local file policy and size cap.
+
+    ``open_validated_file`` resolves the path, keeps it inside ALLOWED_FILE_DIRS
+    (and the attachment directory), refuses secrets, and checks the file it
+    actually opened is a regular file there, so a symlink cannot lead out.
+    """
+    try:
+        handle = open_validated_file(local_path)
+    except FileNotFoundError:
+        raise UserInputError(f"Local file not found: {local_path}") from None
+    except NotARegularFileError:
+        raise UserInputError(
+            f"Local path is not a regular file: {local_path}"
+        ) from None
+    except ValueError as exc:
+        raise UserInputError(str(exc)) from None
+    except OSError as exc:
+        raise UserInputError(
+            f"Local file could not be opened ({type(exc).__name__})."
+        ) from None
+    with handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size > max_bytes:
+            raise UserInputError(
+                f"Local file is {size:,} bytes, over the upload limit of "
+                f"{max_bytes:,} bytes (set by {UPLOAD_MAX_BYTES_ENV})."
+            )
+        data = handle.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise UserInputError(
+            f"Local file grew past the upload limit of {max_bytes:,} bytes while "
+            f"it was read."
+        )
+    return data, os.path.basename(handle.name)
+
+
+@server.tool(title="Upload Allowed File", annotations=_CREATES)
+@per_file_tool
+@handle_http_errors("upload_allowed_file", service_type="drive")
+@require_google_service("drive", DRIVE_FILE_SCOPE)
+async def upload_allowed_file(
+    service,
+    user_google_email: str,
+    local_path: str,
+    folder_id: str,
+    file_name: Optional[str] = None,
+    mime_type: Optional[str] = None,
+) -> str:
+    """
+    Upload a file from the server's disk into an approved Drive folder, and allow it as write.
+
+    For evidence such as screenshots, PDFs and CSV exports. The bytes are
+    uploaded as they are; nothing is converted to a Google format. Only folders
+    the server operator approved can be used, and only files in the server's
+    allowed local directories, up to the server's size limit.
+
+    Args:
+        user_google_email: The user's Google email address.
+        local_path: Path of the file on the machine running this server.
+        folder_id: ID of the Drive folder (shared drives included) to put it in.
+            Must be one of the folders the operator approved for uploads.
+        file_name: Name for the file in Drive. Defaults to the local file's name.
+        mime_type: The file's type, e.g. "image/png" or "application/pdf".
+            Guessed from the file name when not given. Not a Google format.
+
+    Returns:
+        str: The new file's name, ID, link, size and md5Checksum, to compare
+        with the local file. It is on the allowed list as write.
+    """
+    folder_id = (folder_id or "").strip()
+    allowed_folders = get_upload_folder_ids()
+    if not allowed_folders:
+        raise UserInputError(
+            f"Uploads are not enabled on this server: no folders are approved. "
+            f"The server operator sets {UPLOAD_FOLDERS_ENV} to a comma-separated "
+            f"list of folder IDs."
+        )
+    if folder_id not in allowed_folders:
+        raise UserInputError(
+            f"Folder {folder_id or '(empty)'} is not approved for uploads. "
+            f"Approved folders: {', '.join(allowed_folders)}. Only the server "
+            f"operator can change this list ({UPLOAD_FOLDERS_ENV})."
+        )
+    if mime_type and mime_type.strip().startswith(GOOGLE_APPS_PREFIX):
+        raise UserInputError(
+            "upload_allowed_file uploads files as they are and cannot make a "
+            "Google format. Use create_allowed_doc or create_allowed_sheet."
+        )
+
+    data, local_name = await asyncio.to_thread(
+        _read_upload_source, local_path, get_upload_max_bytes()
+    )
+    name = (file_name or "").strip() or local_name
+    mime_type = (
+        (mime_type or "").strip()
+        or mimetypes.guess_type(name)[0]
+        or mimetypes.guess_type(local_name)[0]
+        or "application/octet-stream"
+    )
+
+    created = await asyncio.to_thread(
+        service.files()
+        .create(
+            body={"name": name, "mimeType": mime_type, "parents": [folder_id]},
+            media_body=MediaIoBaseUpload(
+                io.BytesIO(data),
+                mimetype=mime_type,
+                resumable=True,
+                chunksize=UPLOAD_CHUNK_SIZE_BYTES,
+            ),
+            fields=_UPLOAD_FIELDS,
+            supportsAllDrives=True,
+        )
+        .execute
+    )
+    entry = await asyncio.to_thread(
+        record_created_file,
+        user_google_email,
+        file_id=created["id"],
+        name=created.get("name", name),
+        mime_type=created.get("mimeType", mime_type),
+        link=created.get("webViewLink", ""),
+    )
+    local_md5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    remote_md5 = created.get("md5Checksum")
+    remote_size = created.get("size")
+    verified = remote_md5 == local_md5 and str(remote_size) == str(len(data))
+    return (
+        f"Uploaded into folder {folder_id} and added the file to the allowed "
+        f"list:\n"
+        + describe_file(entry)
+        + f"\n  Size: {remote_size or 'unknown'} bytes (local: {len(data):,})"
+        + f"\n  md5Checksum: {remote_md5 or 'unknown'} (local: {local_md5})"
+        + (
+            "\nThe uploaded size and checksum match the local file."
+            if verified
+            else "\nWARNING: Drive's size or checksum does not match the local "
+            "file; check the upload."
+        )
     )

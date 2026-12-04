@@ -303,6 +303,7 @@ PER_FILE_TOOLS = {
     "read_allowed_file",
     "create_allowed_file",
     "update_allowed_file_content",
+    "upload_allowed_file",
     "create_allowed_doc",
     "update_allowed_doc",
     "create_allowed_sheet",

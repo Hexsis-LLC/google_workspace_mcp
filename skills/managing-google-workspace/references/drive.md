@@ -8,7 +8,7 @@ MCP tools for Google Drive file management, search, content retrieval, and permi
 - Create & Modify: create_drive_file, create_drive_folder, copy_drive_file, update_drive_file
 - Permissions & Sharing: set_drive_file_permissions, manage_drive_access, get_drive_file_permissions, get_drive_shareable_link, check_drive_file_public_access
 - Import: import_to_google_doc, import_to_google_sheets, import_to_google_slides
-- Per-file access (drive:file): open_file_picker, add_allowed_file, list_allowed_files, remove_allowed_file, read_allowed_file, create_allowed_file, update_allowed_file_content, create_allowed_doc, update_allowed_doc, create_allowed_sheet, read_allowed_sheet_values, update_allowed_sheet_values
+- Per-file access (drive:file): open_file_picker, add_allowed_file, list_allowed_files, remove_allowed_file, read_allowed_file, create_allowed_file, update_allowed_file_content, upload_allowed_file, create_allowed_doc, update_allowed_doc, create_allowed_sheet, read_allowed_sheet_values, update_allowed_sheet_values
 - Tips
 
 ---
@@ -429,6 +429,17 @@ Upload new text as a new version of a plain file. Drive keeps earlier versions. 
 | user_google_email | string | yes | | |
 | file_id | string | yes | | Must be listed as write |
 | content | string | yes | | The complete new text |
+
+### upload_allowed_file
+Upload a file from the server's disk, bytes as they are, into a Drive folder the operator approved (`WORKSPACE_MCP_UPLOAD_FOLDER_IDS`). It is added to the allowed list as write. The result gives Drive's size and md5Checksum next to the local file's.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| local_path | string | yes | | On the server; must be inside `ALLOWED_FILE_DIRS`, at most `WORKSPACE_MCP_UPLOAD_MAX_BYTES` (25 MiB) |
+| folder_id | string | yes | | Must be an approved folder ID |
+| file_name | string | no | local name | |
+| mime_type | string | no | guessed | Not a Google format |
 
 ### create_allowed_doc
 Create a Google Doc. It is added to the allowed list as write. Needs `docs:file`.

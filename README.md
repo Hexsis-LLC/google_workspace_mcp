@@ -364,6 +364,16 @@ Folders cannot be picked. Google grants access one file at a time, and picking a
 | `update_allowed_sheet_values` | Writes values into a range of a Sheet |
 | `update_allowed_file_content` | Uploads a new version of a plain file |
 | `create_allowed_file`, `create_allowed_doc`, `create_allowed_sheet` | Create a file. It is added to the list as writable |
+| `upload_allowed_file` | Uploads a local file (PNG, PDF, CSV and so on, as is) into an operator-approved folder. It is added to the list as writable, and the result gives Drive's size and md5Checksum next to the local file's |
+
+**Uploading local files.** `upload_allowed_file` is off until the operator approves folders; the assistant cannot add any:
+
+| Variable | Meaning |
+|----------|---------|
+| `WORKSPACE_MCP_UPLOAD_FOLDER_IDS` | Comma-separated Drive folder IDs (shared-drive folders included) uploads may go into. Unset or empty: every upload is refused |
+| `WORKSPACE_MCP_UPLOAD_MAX_BYTES` | Largest file uploaded, in bytes. Default `26214400` (25 MiB) |
+
+The local path goes through the same checks as other server-side paths: it must be a regular file inside `ALLOWED_FILE_DIRS` (or the attachment directory), symlinks are followed only if they stay inside those directories, and credential files are refused. Google Apps types cannot be uploaded; the type is guessed from the file name when not given.
 
 Every tool that touches a file checks the list before it calls Google. A file that is not listed is refused, and a file listed as read-only cannot be changed.
 
