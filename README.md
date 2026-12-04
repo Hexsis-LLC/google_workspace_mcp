@@ -299,6 +299,112 @@ Each thread comes back with its ID, the From, To, Cc, Subject and Date of its la
 - A stored token with any broader Gmail scope is refused, at startup and on every call, and you are asked to re-authorise. The check reads the scopes Google reported when the token was issued. Re-authorising issues a headers-only token; to retire the old grant as well, remove the app's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) first.
 - Google classes `gmail.metadata` as a restricted scope. Your own OAuth client in testing mode, or an internal Workspace app, can use it without a review.
 
+### Per-file Drive access (`drive:file`)
+
+For an assistant that should read and write only the files you choose. At this level the OAuth token holds Google's per-file `drive.file` scope and no other Drive, Docs or Sheets scope, so Google itself lets the server open only files you picked in the Google Picker, plus files the server created. Nothing else in your Drive can be listed, searched or read.
+
+```bash
+uvx workspace-mcp --permissions gmail:metadata calendar:readonly drive:file docs:file sheets:file
+```
+
+From a checkout: `uv run main.py --permissions gmail:metadata calendar:readonly drive:file docs:file sheets:file`.
+
+That command requests exactly these scopes:
+
+| Scope | Why |
+|-------|-----|
+| `https://www.googleapis.com/auth/gmail.metadata` | Gmail headers and labels |
+| `https://www.googleapis.com/auth/calendar.readonly` | Read calendars and events |
+| `https://www.googleapis.com/auth/drive.file` | Open files you picked or the server created, through the Drive, Docs and Sheets APIs |
+| `openid`, `https://www.googleapis.com/auth/userinfo.email` | Identify the signed-in account |
+| `https://www.googleapis.com/auth/userinfo.profile` | Part of the server's base sign-in scopes (name and picture) |
+
+`drive:file` carries the file list and the picker. `docs:file` and `sheets:file` add editing of Google Docs and Sheets and need `drive:file`. All three request the same single scope.
+
+**Google Cloud setup.** One change to the project that already holds your OAuth client:
+
+1. Open the [API Library](https://console.cloud.google.com/apis/library) for that project and enable the **Google Picker API**. The Drive, Docs and Sheets APIs must be enabled too.
+2. Recommended: under **Google Auth Platform > Data Access**, add the `.../auth/drive.file` scope to the app's listed scopes, so the consent screen matches what the server asks for.
+
+That is all. The server uses Google's [Picker flow for desktop apps](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker), which runs on your existing OAuth client. It needs no API key, no project number and no second OAuth client, so there is no new secret to store. (Google's JavaScript Picker for web pages needs all three, and a Web-type client; a Desktop client cannot use it.)
+
+If the server ran with a broader level before, such as `drive:readonly`, its stored token is refused at startup and on every call, and you are asked to sign in again. To retire the old grant at Google too, remove the app's access at [myaccount.google.com/connections](https://myaccount.google.com/connections) before signing in again.
+
+**Adding files.** Ask the assistant to open the file picker. It calls `open_file_picker` and gives you a Google link:
+
+1. Open the link in any browser, on any device, signed in as the same Google account as the server.
+2. Confirm on Google's screen, then choose one or more files. Docs and Sheets are included.
+3. Your browser returns to `http://localhost:8000/oauth2callback?...`. If the server runs on that machine, a page titled "Files the assistant may open" lists what was added. If the page does not load because the server runs elsewhere, copy the address from the address bar and give it to the assistant, which registers the files with `add_allowed_file`. See [Running headless](#running-headless).
+
+Files are added as read-only unless you ask for write access: tell the assistant ("add these as writable"), or choose **Read and write** on the local page before picking. Before a file is added, the server checks that Google really lets it open that file, so a file that was never picked cannot be added.
+
+Folders cannot be picked. Google grants access one file at a time, and picking a folder would not give access to the files inside it.
+
+**Seeing the list.** Ask the assistant (`list_allowed_files`), or open the local page: `open_file_picker` returns its link, of the form `http://localhost:8000/picker?k=...`. The page shows each file's name, ID, access and date added, and has buttons to switch a file between read-only and writable, to remove it, and to pick more. The link is valid until the server restarts. The list itself is `drive_file_allowlist.json` in the credentials directory (`~/.google_workspace_mcp/credentials` by default), readable only by you.
+
+**Removing a file.** Ask the assistant (`remove_allowed_file`) or press **Remove** on the local page. The server refuses that file from then on, for reading and writing. It stays refused until you pick it again in the picker: the assistant cannot put it back by itself.
+
+**Revoking everything at Google.** Google has no way to undo a single picked file. Removing a file from the list stops this server, but Google still remembers the pick until the app's access is removed:
+
+1. Open [myaccount.google.com/connections](https://myaccount.google.com/connections) (Google Account > Security > Your connections to third-party apps & services).
+2. Choose the app and delete all its connections.
+3. Sign the assistant in again, then pick the files you still want.
+
+**What it can do.** These tools replace every other Drive, Docs and Sheets tool:
+
+| Tool | Does |
+|------|------|
+| `open_file_picker` | Returns the Google Picker link and the link to the local page |
+| `add_allowed_file` | Registers a picked file from its ID, its link, or the address the browser was sent to after picking |
+| `list_allowed_files` | Lists the allowed files and their access |
+| `remove_allowed_file` | Takes a file off the list |
+| `read_allowed_file` | Reads a file: Docs and Slides as text, a Sheet as CSV, Office and PDF files as extracted text |
+| `read_allowed_sheet_values` | Reads a range of a Sheet |
+| `update_allowed_doc` | Appends text to a Doc, replaces its whole body, or replaces one piece of text |
+| `update_allowed_sheet_values` | Writes values into a range of a Sheet |
+| `update_allowed_file_content` | Uploads a new version of a plain file |
+| `create_allowed_file`, `create_allowed_doc`, `create_allowed_sheet` | Create a file. It is added to the list as writable |
+
+Every tool that touches a file checks the list before it calls Google. A file that is not listed is refused, and a file listed as read-only cannot be changed.
+
+**Limits.**
+
+- No search and no browsing: the assistant can only name files that are on the list.
+- The read/write split is the server's own. Google's grant for a picked file always covers both. The list stops mistakes; registering a file is a tool call, so it is not a barrier against an assistant that sets out to register a granted file as writable. What Google enforces is which files can be reached at all.
+- Google ties a pick to the app (the Cloud project) and the account, not to one token. Two servers that share an OAuth client and sign in as the same account can both reach each other's picked files at Google; only their separate lists keep them apart. Give each its own Cloud project if Google should keep them apart.
+- `drive:file` cannot be combined with a level that requests a broader Drive, Docs or Sheets scope (`docs:readonly`, `sheets:full`, `appscript:readonly` and so on): one such scope on the token and Google no longer limits it to picked files. The server refuses to start with such a mix.
+- Not available in stateless mode or with a service account, and the picker link uses the legacy sign-in redirect (`/oauth2callback`), as in stdio and single-user setups.
+
+### Running headless
+
+The server can run on a machine with no browser, such as a Linux server. Neither signing in nor adding files needs a browser there. On Linux without a display the server does not try to open one.
+
+**Signing in.** Google sends the browser back to `http://localhost:<port>/oauth2callback` after you approve. Pick one of two ways to get that back to the server:
+
+*Paste the address.* Nothing to set up.
+
+1. Ask the assistant to sign in to Google (`start_google_auth`), or call any tool. It returns a sign-in link.
+2. Open the link in a browser on any device and approve.
+3. The browser lands on an address starting with `http://localhost:8000/oauth2callback` that fails to load. That is expected. Copy the whole address from the address bar.
+4. Give the address to the assistant, which calls `complete_google_auth` with it. The address works once, for a few minutes.
+
+*Forward the port over SSH.* The browser reaches the server, so nothing needs pasting.
+
+```bash
+ssh -N -L 8000:localhost:8000 you@your-server
+```
+
+Leave that running, open the sign-in link on your own machine and approve. The page says "Authentication Successful". If port 8000 is taken on your machine, set `WORKSPACE_MCP_PORT` to a free port on the server and forward that port instead; the port must be the same on both ends.
+
+Either way the token is stored on the server, readable only by its user, and the scope checks for `gmail:metadata` and `drive:file` apply.
+
+**Adding files.** The picker link from `open_file_picker` works the same two ways: with the SSH tunnel the files are added and shown at once, and the local page at `/picker` works too. Without it, copy the address the browser lands on and give it to the assistant, which calls `add_allowed_file`. Pick while signed in as the same Google account as the server.
+
+**Not supported.**
+
+- Google's device flow ("enter this code at google.com/device"). Google [allows it only for](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes) `openid`, `email`, `profile`, `drive.appdata`, `drive.file` and two YouTube scopes, so it cannot grant `gmail.metadata` or `calendar.readonly`.
+- Copying a short code from a Google page. Google [removed that flow](https://developers.google.com/identity/protocols/oauth2/native-app) (the "out-of-band" redirect), which is why the whole address is pasted instead.
+
 ## Connect Your Client
 
 **Claude Desktop, web & mobile** - run the server in HTTP mode and add it as a **Connector** (Settings → Connectors → Add custom connector). This is the recommended path; the [Connector guide](https://workspacemcp.com/guides/claude-connectors?utm_source=github.com&utm_medium=referral&utm_campaign=readme&utm_content=clients-connectors) has step-by-step screenshots. Legacy stdio configuration remains available for clients without Connector support - see the [FAQ](https://workspacemcp.com/welcome/faq?utm_source=github.com&utm_medium=referral&utm_campaign=readme&utm_content=clients-connectors-faq).

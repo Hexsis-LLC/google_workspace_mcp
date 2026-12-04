@@ -281,6 +281,15 @@ PERMISSION_LEVEL_MODULES = {
     ("gmail", "metadata"): "gmail.gmail_metadata_tools",
 }
 
+# Tool modules a service loads INSTEAD of its usual one at a permission level.
+# The per-file levels must not register the regular Drive, Docs and Sheets
+# tools: those do not check the allowed-file list.
+PERMISSION_LEVEL_REPLACEMENT_MODULES = {
+    ("drive", "file"): "gdrive.drive_file_tools",
+    ("docs", "file"): "gdrive.docs_file_tools",
+    ("sheets", "file"): "gdrive.sheets_file_tools",
+}
+
 # Every icon is a double-width emoji with no variation selector, so the startup
 # service grid stays aligned across terminals.
 SERVICE_ICONS = {
@@ -426,11 +435,19 @@ def narrow_permissions_to_services(
 
 
 def report_overbroad_stored_tokens(ui) -> None:
-    """Startup check for gmail:metadata: flag stored tokens that will be refused."""
-    from auth.google_auth import find_overbroad_stored_tokens
-    from auth.permissions import is_gmail_metadata_only
+    """Startup check for gmail:metadata and the per-file levels.
 
-    if not is_gmail_metadata_only():
+    Flags stored tokens that carry a broader Gmail or Drive scope and will
+    therefore be refused.
+    """
+    from auth.google_auth import find_overbroad_stored_tokens
+    from auth.permissions import (
+        has_restricted_token_levels,
+        is_drive_file_only,
+        is_gmail_metadata_only,
+    )
+
+    if not has_restricted_token_levels():
         return
     try:
         refused = find_overbroad_stored_tokens()
@@ -438,15 +455,27 @@ def report_overbroad_stored_tokens(ui) -> None:
         ui.step("Stored token scope check failed", str(e), state="warn")
         return
     if not refused:
-        ui.step("Stored tokens are headers-only for Gmail")
+        if is_gmail_metadata_only():
+            ui.step("Stored tokens are headers-only for Gmail")
+        if is_drive_file_only():
+            ui.step("Stored tokens are per-file for Drive")
         return
+    limits = " and ".join(
+        scope
+        for scope, active in (
+            ("gmail.metadata", is_gmail_metadata_only()),
+            ("drive.file", is_drive_file_only()),
+        )
+        if active
+    )
     for user_email, scopes in sorted(refused.items()):
         ui.step(f"Stored token for {user_email} refused", state="fail")
-        ui.detail(f"broader than gmail.metadata: {', '.join(scopes)}")
+        ui.detail(f"broader than {limits}: {', '.join(scopes)}")
         add_startup_notice(
-            f"The stored token for {user_email} has Gmail access beyond "
-            "gmail.metadata and will not be used. Re-authorise that account "
-            "(the first Gmail tool call returns the link) to get a headers-only token."
+            f"The stored token for {user_email} has access beyond {limits} "
+            f"({', '.join(scopes)}) and will not be used. Re-authorise that "
+            "account (the first tool call returns the link) to get a token "
+            "limited to the configured levels."
         )
 
 
@@ -634,6 +663,8 @@ def main():
             "Example: --permissions gmail:organize drive:readonly. "
             "Gmail levels: readonly, organize, drafts, send, full (cumulative), "
             "or metadata on its own for headers only (no bodies, no search). "
+            "Drive, Docs and Sheets also take 'file': only files picked in the "
+            "Google Picker (e.g. drive:file docs:file sheets:file). "
             "Other services: readonly, full. "
             "Join levels with '+' to grant only the scopes each named level adds "
             "(e.g. gmail:readonly+send). "
@@ -836,7 +867,11 @@ def main():
     perms = None
     if args.permissions:
         # Granular permissions mode — parse and activate before tool selection
-        from auth.permissions import parse_permissions_arg, set_permissions
+        from auth.permissions import (
+            parse_permissions_arg,
+            set_permissions,
+            validate_file_levels,
+        )
 
         try:
             perms = parse_permissions_arg(args.permissions)
@@ -855,6 +890,7 @@ def main():
                 )
                 set_enabled_tool_names(tier_tool_filter)
                 perms = narrow_permissions_to_services(perms, tools_to_import)
+                validate_file_levels(perms)
             except Exception as e:
                 print(
                     f"Error loading tools for tier '{args.tool_tier}': {e}",
@@ -867,6 +903,9 @@ def main():
                 tool_imports[service] = partial(
                     _import_modules, SERVICE_MODULES[service], module
                 )
+        for (service, level), module in PERMISSION_LEVEL_REPLACEMENT_MODULES.items():
+            if perms.get(service) == level:
+                tool_imports[service] = partial(import_module, module)
     elif args.tool_tier is not None:
         # Use tier-based tool selection, optionally filtered by services
         try:
@@ -943,6 +982,22 @@ def main():
         )
 
     ui.section("Startup")
+
+    if perms:
+        from auth.permissions import is_drive_file_only
+
+        if is_drive_file_only() and is_stateless_mode():
+            fatal(
+                ui,
+                "The per-file drive:file level is incompatible with stateless mode",
+                "It keeps the allowed-file list in the credentials directory",
+            )
+        if is_drive_file_only() and is_service_account_enabled():
+            fatal(
+                ui,
+                "The per-file drive:file level is incompatible with service account mode",
+                "Files are granted by a user picking them, which needs a user sign-in",
+            )
 
     # Set global single-user mode flag
     if args.single_user:

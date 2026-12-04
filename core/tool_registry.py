@@ -13,7 +13,11 @@ from typing import Callable, Iterable, Optional, Set
 from fastmcp import FastMCP
 
 from auth.oauth_config import is_oauth21_enabled
-from auth.permissions import get_permission_denied_scopes, is_permissions_mode
+from auth.permissions import (
+    file_level_blocks,
+    get_permission_denied_scopes,
+    is_permissions_mode,
+)
 from auth.scopes import is_read_only_mode, get_all_read_only_scopes
 
 logger = logging.getLogger(__name__)
@@ -203,9 +207,11 @@ def filter_server_tools(server) -> int:
                 tools_to_remove.add(tool_name)
 
     # 2. OAuth 2.1 filtering
-    if oauth21_enabled and "start_google_auth" in tool_components:
-        tools_to_remove.add("start_google_auth")
-        logger.info("OAuth 2.1 enabled: disabling start_google_auth tool")
+    if oauth21_enabled:
+        for legacy_auth_tool in ("start_google_auth", "complete_google_auth"):
+            if legacy_auth_tool in tool_components:
+                tools_to_remove.add(legacy_auth_tool)
+                logger.info(f"OAuth 2.1 enabled: disabling {legacy_auth_tool} tool")
 
     # 3. Read-only mode filtering (skipped when granular permissions are active)
     if read_only_mode and not permissions_mode:
@@ -248,6 +254,14 @@ def filter_server_tools(server) -> int:
                     required_scopes,
                 )
                 _permission_blocked_tools[tool_name] = denied_scopes
+                tools_to_remove.add(tool_name)
+            elif file_level_blocks(func_to_check, required_scopes):
+                # Granted by scope, but it would bypass the allowed-file list.
+                logger.debug(
+                    "Permissions mode: Disabling tool '%s' (no allowed-file check)",
+                    tool_name,
+                )
+                _permission_blocked_tools[tool_name] = []
                 tools_to_remove.add(tool_name)
 
     # 5. Explicit per-tool block list (subtractive, so it wins over tier and

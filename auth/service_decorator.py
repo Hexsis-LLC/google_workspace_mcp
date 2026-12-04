@@ -93,7 +93,7 @@ class GoogleScopeError(GoogleAuthenticationError):
 
 
 def _refuse_overbroad_token(token_scopes, user_email: Optional[str]) -> None:
-    """Under gmail:metadata, never use a token with a broader Gmail scope."""
+    """Under gmail:metadata or a per-file level, never use a broader token."""
     overbroad = get_overbroad_token_scopes(token_scopes)
     if overbroad:
         raise GoogleAuthenticationError(overbroad_token_message(user_email, overbroad))

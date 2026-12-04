@@ -485,3 +485,47 @@ def test_startup_token_check_is_skipped_at_other_gmail_levels(monkeypatch):
     main.report_overbroad_stored_tokens(ui)
 
     assert lines == []
+
+
+def test_per_file_levels_load_their_own_tools_in_place_of_the_regular_ones():
+    assert main.PERMISSION_LEVEL_REPLACEMENT_MODULES == {
+        ("drive", "file"): "gdrive.drive_file_tools",
+        ("docs", "file"): "gdrive.docs_file_tools",
+        ("sheets", "file"): "gdrive.sheets_file_tools",
+    }
+    regular = set(main.SERVICE_MODULES.values())
+    assert not regular & set(main.PERMISSION_LEVEL_REPLACEMENT_MODULES.values())
+
+
+def test_startup_reports_a_stored_token_broader_than_drive_file(monkeypatch):
+    scope = "https://www.googleapis.com/auth/drive.readonly"
+    monkeypatch.setattr(
+        "auth.google_auth.find_overbroad_stored_tokens",
+        lambda: {"owner@example.com": [scope]},
+    )
+    monkeypatch.setattr(main, "STARTUP_NOTICES", [])
+    monkeypatch.setattr(
+        "auth.permissions._PERMISSIONS", {"gmail": "metadata", "drive": "file"}
+    )
+    ui, lines = _startup_display()
+
+    main.report_overbroad_stored_tokens(ui)
+
+    assert any("Stored token for owner@example.com refused" in line for line in lines)
+    assert any("gmail.metadata and drive.file" in line for line in lines)
+    assert any(scope in line for line in lines)
+    assert len(main.STARTUP_NOTICES) == 1
+    assert "Re-authorise" in main.STARTUP_NOTICES[0]
+
+
+def test_startup_confirms_stored_tokens_are_per_file(monkeypatch):
+    monkeypatch.setattr("auth.google_auth.find_overbroad_stored_tokens", lambda: {})
+    monkeypatch.setattr(main, "STARTUP_NOTICES", [])
+    monkeypatch.setattr("auth.permissions._PERMISSIONS", {"drive": "file"})
+    ui, lines = _startup_display()
+
+    main.report_overbroad_stored_tokens(ui)
+
+    assert any("Stored tokens are per-file for Drive" in line for line in lines)
+    assert not any("headers-only" in line for line in lines)
+    assert main.STARTUP_NOTICES == []

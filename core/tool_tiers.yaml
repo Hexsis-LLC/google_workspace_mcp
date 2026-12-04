@@ -23,6 +23,7 @@ gmail:
     - get_gmail_threads_content_batch
     - batch_modify_gmail_message_labels
     - start_google_auth
+    - complete_google_auth
 
 drive:
   core:
@@ -35,6 +36,14 @@ drive:
     - import_to_google_slides
     - import_to_google_sheets
     - get_drive_shareable_link
+    # Registered only with --permissions drive:file (per-file Drive access)
+    - open_file_picker
+    - add_allowed_file
+    - list_allowed_files
+    - remove_allowed_file
+    - read_allowed_file
+    - create_allowed_file
+    - update_allowed_file_content
   extended:
     - list_drive_items
     - copy_drive_file
@@ -62,6 +71,9 @@ docs:
     - get_doc_content
     - create_doc
     - modify_doc_text
+    # Registered only with --permissions docs:file (per-file Drive access)
+    - create_allowed_doc
+    - update_allowed_doc
   extended:
     - export_doc_to_pdf
     - search_docs
@@ -86,6 +98,10 @@ sheets:
     - create_spreadsheet
     - read_sheet_values
     - modify_sheet_values
+    # Registered only with --permissions sheets:file (per-file Drive access)
+    - create_allowed_sheet
+    - read_allowed_sheet_values
+    - update_allowed_sheet_values
   extended:
     - list_spreadsheets
     - get_spreadsheet_info

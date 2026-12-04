@@ -1080,7 +1080,23 @@ async def serve_attachment(request: Request):
     )
 
 
+@server.custom_route("/picker", methods=["GET", "POST"])
+async def file_picker_page(request: Request):
+    """Serve the allowed-files page (404 unless a per-file level is active)."""
+    from gdrive.file_picker_pages import picker_page
+
+    return await picker_page(request)
+
+
 async def legacy_oauth2_callback(request: Request) -> HTMLResponse:
+    from gdrive.file_picker import is_picker_redirect
+
+    if is_picker_redirect(request.query_params):
+        # A file pick, not a sign-in: it never replaces the stored token.
+        from gdrive.file_picker_pages import handle_picker_callback
+
+        return await handle_picker_callback(request)
+
     state = request.query_params.get("state")
     code = request.query_params.get("code")
     error = request.query_params.get("error")
@@ -1197,3 +1213,90 @@ async def start_google_auth(
     except Exception as e:
         logger.error(f"Failed to start Google authentication flow: {e}", exc_info=True)
         return f"**Error:** An unexpected error occurred: {e}"
+
+
+@server.tool(
+    title="Complete Google Auth",
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+)
+async def complete_google_auth(redirect_url: str) -> str:
+    """
+    Finish a Google sign-in whose link was opened on a different device than the
+    one running this server (for example a server with no browser).
+
+    After the user approves the sign-in, Google sends their browser to this
+    server's callback address (http://localhost:<port>/oauth2callback?state=...&code=...).
+    On another device that page fails to load, but the address in the address bar
+    holds everything needed. The user copies the whole address and this tool
+    completes the sign-in with it and stores the token.
+
+    Only needed when the callback could not reach the server by itself. If the
+    browser showed "Authentication Successful", the sign-in is already complete.
+
+    Args:
+        redirect_url: The full address the browser was sent to after approving,
+            including its state and code parameters.
+    """
+    if is_oauth21_enabled():
+        return (
+            "complete_google_auth is disabled when OAuth 2.1 is enabled. "
+            "Authenticate through your MCP client's OAuth 2.1 flow and retry the "
+            "original tool."
+        )
+
+    from urllib.parse import parse_qs, urlparse
+
+    from gdrive.file_picker import is_picker_redirect
+
+    redirect_url = (redirect_url or "").strip()
+    query = {
+        name: values[0]
+        for name, values in parse_qs(urlparse(redirect_url).query).items()
+    }
+    if is_picker_redirect(query):
+        return (
+            "**Error:** That address comes from the file picker, not from a "
+            "sign-in. Pass it to `add_allowed_file` instead."
+        )
+    if query.get("error"):
+        return (
+            f"**Authentication failed:** Google returned `{query['error']}`. "
+            "Run `start_google_auth` for a new link and try again."
+        )
+    if "://" not in redirect_url or not query.get("code") or not query.get("state"):
+        return (
+            "**Error:** That is not a complete sign-in address. After approving, "
+            "copy the whole address from the browser's address bar. It starts "
+            f"with {get_oauth_redirect_uri_for_current_mode()} and contains both "
+            "`state=` and `code=`."
+        )
+
+    error_message = check_client_secrets()
+    if error_message:
+        return f"**Authentication Error:** {error_message}"
+
+    try:
+        verified_user_id, _ = await handle_auth_callback(
+            scopes=get_current_scopes(),
+            authorization_response=redirect_url,
+            redirect_uri=get_oauth_redirect_uri_for_current_mode(),
+            session_id=None,
+        )
+    except Exception as e:
+        logger.error(f"Failed to complete Google authentication: {e}", exc_info=True)
+        return (
+            f"**Authentication failed:** {e}\n\nA sign-in address works once and "
+            "only for a few minutes. Run `start_google_auth` for a new link, "
+            "approve it, and pass the new address here."
+        )
+
+    logger.info(f"Manual sign-in completed for {verified_user_id}.")
+    return (
+        f"Signed in as {verified_user_id}. The token is stored on the server; "
+        "retry the original request."
+    )

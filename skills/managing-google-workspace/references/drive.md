@@ -8,6 +8,7 @@ MCP tools for Google Drive file management, search, content retrieval, and permi
 - Create & Modify: create_drive_file, create_drive_folder, copy_drive_file, update_drive_file
 - Permissions & Sharing: set_drive_file_permissions, manage_drive_access, get_drive_file_permissions, get_drive_shareable_link, check_drive_file_public_access
 - Import: import_to_google_doc, import_to_google_sheets, import_to_google_slides
+- Per-file access (drive:file): open_file_picker, add_allowed_file, list_allowed_files, remove_allowed_file, read_allowed_file, create_allowed_file, update_allowed_file_content, create_allowed_doc, update_allowed_doc, create_allowed_sheet, read_allowed_sheet_values, update_allowed_sheet_values
 - Tips
 
 ---
@@ -356,6 +357,126 @@ Imports a presentation (PPTX, PPT, ODP) into Google Slides format with automatic
 | base64_sha256 | string | no | | Expected SHA-256 of decoded `base64_content` for integrity checks |
 
 No inline text `content`: presentations are binary. Either provide exactly one source (`file_path`, `file_url`, or `base64_content`), or set `return_upload_url=true` with `source_format` and no source. Other rules match `import_to_google_doc`.
+
+---
+
+## Per-file access (drive:file)
+
+These tools exist only when the server runs with `--permissions drive:file` (the Doc tools also need `docs:file`, the Sheet tools `sheets:file`). They then replace every other Drive, Docs and Sheets tool. The token holds only the `drive.file` scope, so Google lets it open just the files the user picked in the Google Picker and files the server created. There is no search, listing of folders or browsing.
+
+On top of Google's limit the server keeps an allowed list. A file must be on it to be opened, and listed as `write` to be changed. Every `file_id` below also accepts a Drive, Docs or Sheets link.
+
+**Adding a file**: call `open_file_picker` and send the user the link. Only the user can pick. If their browser ends on a page that does not load, they send you its address; pass that to `add_allowed_file`. Folders cannot be picked: Google grants one file at a time.
+
+**Removing a file**: `remove_allowed_file` makes the server refuse it at once. Google keeps the grant until the user removes the app's access at https://myaccount.google.com/connections, which drops every file. A removed file only comes back by being picked again.
+
+### open_file_picker
+Get the Google Picker link for the user, plus the local page that shows the list.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| access | string | no | "read" | `read` or `write`: what the picked files are added as |
+
+### add_allowed_file
+Put a picked file on the allowed list, after checking Google lets the server open it. Fails for a file that was never picked. Also switches a listed file between read and write.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id_or_link | string | yes | | The address the browser was sent to after picking (contains `picked_file_ids`), a Drive/Docs/Sheets link, or a file ID. Several IDs or links may be separated by spaces or commas |
+| access | string | no | | `read` or `write`. Defaults to the access the picker link was made with, otherwise `read` |
+
+### list_allowed_files
+List the allowed files with name, type, access, ID, link and date added.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+
+### remove_allowed_file
+Take a file off the allowed list. Does not delete the file or change anything at Google.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | |
+
+### read_allowed_file
+Read an allowed file. Google Docs and Slides come back as text, a Google Sheet as the CSV of its first sheet; Office and PDF files have their text extracted.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | Must be on the allowed list |
+| offset | integer | no | 0 | Character offset to read on from after a truncated result |
+
+### create_allowed_file
+Create a plain text file in the user's Drive. It is added to the allowed list as write.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_name | string | yes | | |
+| content | string | yes | | The file's text |
+| mime_type | string | no | "text/plain" | e.g. `text/markdown`, `text/csv`, `application/json`. Not a Google format |
+
+### update_allowed_file_content
+Upload new text as a new version of a plain file. Drive keeps earlier versions. Not for Google Docs or Sheets.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | Must be listed as write |
+| content | string | yes | | The complete new text |
+
+### create_allowed_doc
+Create a Google Doc. It is added to the allowed list as write. Needs `docs:file`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| title | string | yes | | |
+| text | string | no | "" | Plain text to put in the document |
+
+### update_allowed_doc
+Append plain text to a Google Doc, or replace text in it. Needs `docs:file`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | Must be listed as write |
+| text | string | yes | | The text to add, or the replacement text |
+| mode | string | no | "append" | `append` adds at the end. `replace` replaces the whole body, or every occurrence of `find` when that is given |
+| find | string | no | | With `mode="replace"`: exact, case-sensitive text to replace |
+
+### create_allowed_sheet
+Create a Google Sheet. It is added to the allowed list as write. Needs `sheets:file`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| title | string | yes | | |
+
+### read_allowed_sheet_values
+Read a range of an allowed Google Sheet. Needs `sheets:file`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | Must be on the allowed list |
+| range_name | string | no | "A1:Z1000" | A1 notation, e.g. `Sheet1!A1:D20` |
+
+### update_allowed_sheet_values
+Write values into a range of an allowed Google Sheet, overwriting the cells there. Needs `sheets:file`.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| user_google_email | string | yes | | |
+| file_id | string | yes | | Must be listed as write |
+| range_name | string | yes | | A1 notation, e.g. `Sheet1!A1:C3`, or the top-left cell |
+| values | array of arrays | yes | | Rows of cells, e.g. `[["Name", "Total"], ["Ada", 42]]`; a JSON string also works |
+| value_input_option | string | no | "USER_ENTERED" | `USER_ENTERED` parses formulas and dates; `RAW` stores as given |
 
 ---
 

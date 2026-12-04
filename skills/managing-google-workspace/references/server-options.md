@@ -32,10 +32,12 @@ These mirror the MCP server's own flags. **Default setup**: use stdio transport 
 | `--tool-tier extended` | Balanced set -- core + management tools |
 | `--permissions gmail:organize drive:readonly` | Per-service permission levels. Mutually exclusive with `--read-only` and `--tools` |
 | `--permissions gmail:metadata` | Headers-only Gmail: requests only the `gmail.metadata` scope, so Google refuses bodies, attachments and search queries. Loads the three headers-only tools in place of the other Gmail tools |
+| `--permissions drive:file docs:file sheets:file` | Per-file Drive access: requests only the `drive.file` scope, so Google limits the token to files the user picked in the Google Picker or the server created. Loads the allowed-file tools in place of the other Drive, Docs and Sheets tools |
 | `--disabled-tools send_gmail_message` | Block individual tools by name. Composes with every option above |
 
 Gmail permission levels: `readonly`, `organize`, `drafts`, `send`, `full` (cumulative), plus the standalone `metadata` (headers only; cannot be joined with `+`).
 Tasks permission levels: `readonly`, `manage`, `full` (cumulative; `manage` allows create/update/move but excludes delete).
+Drive, Docs and Sheets permission levels: `readonly`, `full` (cumulative), plus the standalone `file` (picked files only; cannot be joined with `+`, `docs:file` and `sheets:file` need `drive:file`, and no other level may request a broader Drive, Docs or Sheets scope).
 Other services: `readonly`, `full`.
 
 Every option except `--disabled-tools` is an allowlist. `--disabled-tools` is subtractive, so it combines
@@ -95,6 +97,13 @@ Manually start the legacy OAuth 2.0 browser flow, e.g. to re-authenticate with d
 |-----------|------|----------|---------|-------|
 | user_google_email | string | no | `USER_GOOGLE_EMAIL` env | |
 | service_name | string | yes | | Service to authorize, e.g. `"gmail"`, `"drive"` |
+
+### complete_google_auth
+Finish a sign-in whose link was opened on a different device than the one running the server (a headless server). After approving, the user's browser is sent to `http://localhost:<port>/oauth2callback?state=...&code=...`, which fails to load there; they copy that whole address and this tool completes the sign-in with it. Not needed when the browser showed "Authentication Successful". Disabled when OAuth 2.1 is enabled.
+
+| Parameter | Type | Required | Default | Notes |
+|-----------|------|----------|---------|-------|
+| redirect_url | string | yes | | The full address the browser was sent to after approving, including `state` and `code`. Works once, for a few minutes |
 
 ## Credential loading priority
 

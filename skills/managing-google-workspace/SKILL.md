@@ -120,6 +120,25 @@ For parameters: [references/gmail.md](references/gmail.md)
 
 For parameters: [references/drive.md](references/drive.md)
 
+#### Per-file Drive access (`drive:file`)
+
+| Task | Tool |
+|------|------|
+| Get the link the user opens to pick files | `open_file_picker` |
+| Register a picked file (ID, link, or the pasted picker address) | `add_allowed_file` |
+| See which files may be opened | `list_allowed_files` |
+| Stop using a file | `remove_allowed_file` |
+| Read an allowed file (Docs as text, Sheets as CSV) | `read_allowed_file` |
+| Create a plain file | `create_allowed_file` |
+| Upload a new version of a plain file | `update_allowed_file_content` |
+| Create a Google Doc | `create_allowed_doc` |
+| Append or replace text in a Google Doc | `update_allowed_doc` |
+| Create a Google Sheet | `create_allowed_sheet` |
+| Read a range of a Google Sheet | `read_allowed_sheet_values` |
+| Write a range of a Google Sheet | `update_allowed_sheet_values` |
+
+These tools exist only when the server runs with `--permissions drive:file` (plus `docs:file` and `sheets:file` for the Doc and Sheet tools), and then they replace every other Drive, Docs and Sheets tool: there is no search or browsing. Only files on the allowed list can be opened, and only files listed as write can be changed. Only the user can pick files; send them the link from `open_file_picker`. For parameters: [references/drive.md](references/drive.md#per-file-access-drivefile)
+
 ### Google Calendar
 
 | Task | Tool |
@@ -289,8 +308,9 @@ For parameters: [references/search.md](references/search.md)
 | Task | Tool |
 |------|------|
 | Start OAuth flow | `start_google_auth` |
+| Finish a sign-in opened on another device | `complete_google_auth` |
 
-Legacy OAuth 2.0 only -- disabled when OAuth 2.1 is enabled. In most cases, just call the tool you need and auth happens automatically. For parameters: [references/server-options.md](references/server-options.md#start_google_auth)
+Legacy OAuth 2.0 only -- disabled when OAuth 2.1 is enabled. In most cases, just call the tool you need and auth happens automatically. If the server has no browser, the user opens the sign-in link elsewhere and gives you the address their browser was sent to; pass it to `complete_google_auth`. For parameters: [references/server-options.md](references/server-options.md#start_google_auth)
 
 ## Common Workflows
 
